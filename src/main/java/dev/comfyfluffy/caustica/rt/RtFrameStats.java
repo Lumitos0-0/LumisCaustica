@@ -71,6 +71,7 @@ public final class RtFrameStats {
                     "frame.volumeBounds",
                     "frame.volumeLighting",
                     "frame.volumeProbes",
+                    "frame.volumeFilter",
                     "frame.volumeIntegration",
                     "frame.volumeResolve",
                     "frame.exposure",

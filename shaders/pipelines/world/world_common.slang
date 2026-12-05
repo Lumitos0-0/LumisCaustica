@@ -95,6 +95,7 @@ public struct WorldPush {
     public float4   fogSun;           // linear BT.709 tint, independent radiance multiplier
     public float4   fogMoon;
     public float4   fogLighting;      // block gain, diffuse bounce gain, edge refinement, probe-history validity
+    public float4   fogFilter;        // direct sigma, indirect sigma, max history frames, scene luminance cap
 };
 
 // Reverse-Z unprojection retains translations embedded in the projection by camera bobbing.

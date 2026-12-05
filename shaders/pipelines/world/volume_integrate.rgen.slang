@@ -61,23 +61,35 @@ void addTap(inout DiscField d, uint packed, float weight) {
 }
 
 float3 resolveDisc(WorldPush f, DiscField d, float invWeight, float3 axis, float radius,
-                   float3 nearPos, float3 farPos, float cone) {
+                   float3 nearPos, float3 farPos, float startDepth, float endDepth,
+                   float3 pixelDx, float3 pixelDy, float rotation) {
     float3 mean = d.average*invWeight;
     float3 spread = d.maximum-d.minimum;
-    float blend = f.fogLighting.z * smoothstep(0.16,0.62,max(spread.x,max(spread.y,spread.z)));
+    float blend = f.fogLighting.z*smoothstep(0.16,0.62,max(spread.x,max(spread.y,spread.z)));
     if (blend <= 0.0) return mean;
-    // Integrate visibility inside each axial interval at the finer angular position.
-    // The high preset uses two Gauss points and opposite samples of the light disc.
-    float3 refined;
-    if (f.fogGrid.z >= 72) {
-        float3 a = directionOnDisc(axis,radius,float2(0.5,0.125));
-        float3 b = directionOnDisc(axis,radius,float2(0.5,0.625));
-        refined = 0.5 * (sampleLight(f,lerp(nearPos,farPos,0.21132487),a,cone,radius)
-                       + sampleLight(f,lerp(nearPos,farPos,0.78867513),b,cone,radius));
-    } else {
-        refined = sampleLight(f,0.5*(nearPos+farPos),axis,cone,radius);
+
+    // Integrate the angular area of the fine cell as well as its depth. The
+    // pattern is symmetric and changes orientation by slice, never by frame.
+    uint taps = f.fogGrid.z >= 72 ? 4u : (f.fogGrid.z >= 56 ? 2u : 1u);
+    float3 resolved = float3(0.0);
+    float angle = 6.2831853*rotation;
+    float2 basis = float2(cos(angle),sin(angle));
+    for (uint j=0u; j<taps; ++j) {
+        float u = (float(j)+0.5)/float(taps);
+        float depth = lerp(startDepth,endDepth,u);
+        float2 offset = float2(0.0);
+        if (taps > 1u) {
+            // +/- pairs share a radius; the second pair samples the other axis.
+            float2 pair = j >= 2u ? float2(-basis.y,basis.x) : basis;
+            offset = ((j & 1u) == 0u ? 0.37 : -0.37)*pair;
+        }
+        float3 pos = lerp(nearPos,farPos,u) + depth*(offset.x*pixelDx+offset.y*pixelDy);
+        float3 wi = taps == 1u ? axis : directionOnDisc(axis,radius,
+                       float2(0.5,frac(rotation+0.5*float(j&1u)+0.25*float(j>>1u))));
+        float cone = max(0.08,0.5*depth*max(length(pixelDx),length(pixelDy)));
+        resolved += sampleLight(f,pos,wi,cone,radius);
     }
-    return lerp(mean, refined, blend);
+    return lerp(mean,resolved/float(taps),blend);
 }
 
 [shader("raygeneration")]
@@ -96,7 +108,7 @@ void main() {
     bool useProbes = any(f.fogLighting.xy > 0.0);
     uint lastProbe = pd.z;
     float4 probeLo = float4(0.0), probeHi = float4(0.0);
-    ConstPtr<float4> probes = ConstPtr<float4>(probeAddress(f,uint(f.fogGrid.w)));
+    ConstPtr<float4> probes = ConstPtr<float4>(filteredAddress(f));
     float3 origin, dir;
     worldCameraRay(f, uv * 2.0 - 1.0, origin, dir);
     float nearDepth = mul(f.curViewProj, float4(origin - f.camOffset, 1.0)).w;
@@ -106,8 +118,9 @@ void main() {
     float3 moon = incident(f, sky, dir, sky.moonDir, sky.moonAngularRadius, sky.moonIlluminance, f.fogMoon);
     bool submerged = (f.flags & 1u) != 0u;
     float3 absorption = submerged ? waterExtinction(f.waterParams.xyz) : float3(0.0);
-    float conePerDepth = submerged ? 0.5 * length(volumePosition(f,uv+float2(1.0/float(grid.x),0.0),1.0)
-                                                 - volumePosition(f,uv,1.0)) : 0.0;
+    float3 unitPos = volumePosition(f,uv,1.0);
+    float3 pixelDx = volumePosition(f,uv+float2(1.0/float(grid.x),0),1.0)-unitPos;
+    float3 pixelDy = volumePosition(f,uv+float2(0,1.0/float(grid.y)),1.0)-unitPos;
     ConstPtr<uint2> lighting = ConstPtr<uint2>(bankAddress(f, uint(f.fogGrid.w)));
     DevicePtr<float4> prefixes = DevicePtr<float4>(prefixAddress(f));
     float3 scatter = float3(0.0), eye = float3(1.0);
@@ -135,9 +148,10 @@ void main() {
             float3 source = float3(0.0);
             if (weight > 0.0) {
                 float3 a = origin+dir*start, b = origin+dir*end;
-                float cone = max(0.08,axial*conePerDepth);
-                if (any(sun > 0.0)) source += sun*resolveDisc(f,solar,1.0/weight,sky.sunDir,sky.sunAngularRadius,a,b,cone);
-                if (any(moon > 0.0)) source += moon*resolveDisc(f,lunar,1.0/weight,sky.moonDir,sky.moonAngularRadius,a,b,cone);
+                float startDepth = nearDepth + start/metresPerDepth;
+                float rotation = frac(float(slice)*0.618033989);
+                if (any(sun > 0.0)) source += sun*resolveDisc(f,solar,1.0/weight,sky.sunDir,sky.sunAngularRadius,a,b,startDepth,axial,pixelDx,pixelDy,rotation);
+                if (any(moon > 0.0)) source += moon*resolveDisc(f,lunar,1.0/weight,sky.moonDir,sky.moonAngularRadius,a,b,startDepth,axial,pixelDx,pixelDy,rotation);
             }
             if (useProbes) {
                 float p = clamp((float(slice)+0.5)*float(pd.z)/float(f.fogGrid.z)-0.5,0.0,float(pd.z-1u));

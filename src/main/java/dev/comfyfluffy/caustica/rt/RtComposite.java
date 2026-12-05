@@ -722,7 +722,8 @@ public final class RtComposite {
                             RtDeviceBringup.worldPrimaryRaygenShader(),
                             RtDeviceBringup.worldRaygenShader(),
                             "volume_bounds.rgen.spv", "volume_inject.rgen.spv",
-                            "volume_integrate.rgen.spv", "volume_resolve.rgen.spv", "volume_probes.rgen.spv"},
+                            "volume_integrate.rgen.spv", "volume_resolve.rgen.spv", "volume_probes.rgen.spv",
+                            "volume_filter.rgen.spv"},
                     new String[]{"sky.rmiss.spv", "guide.rmiss.spv"},
                     "closest_hit.rchit.spv", "any_hit.rahit.spv",
                     WorldPushConstantsData.BYTE_SIZE, bindlessTextureCapacity);
@@ -1169,7 +1170,7 @@ public final class RtComposite {
                     // Must be the SAME value the exposure resolve divides out this frame (it reads it
                     // from the same RtExposure accessor), or the two stop cancelling.
                     exposure.preExposure(),
-                    fog.address(), fog.options(), fog.grid(), fog.temporal(), fog.sun(), fog.moon(), fog.lighting()
+                    fog.address(), fog.options(), fog.grid(), fog.temporal(), fog.sun(), fog.moon(), fog.lighting(), fog.filter()
             ).write(push);
             pushBuf.flush(0L, WORLD_PUSH_SIZE);
             // Upload any entity textures registered this frame into the bindless set before the trace.

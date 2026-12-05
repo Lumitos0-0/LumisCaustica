@@ -13,9 +13,11 @@ final class RtVolumetricFogTest {
             assertEquals(hd, uhd);
             long cells = (long) hd.columns() * hd.rows() * hd.slices();
             long fineColumns = 4L * hd.columns() * hd.rows();
-            long probeCells = (long) ((hd.columns() + 3) / 4) * ((hd.rows() + 3) / 4) * ((hd.slices() + 3) / 4);
+            int spacing = quality == 2 ? 3 : 4;
+            long probeCells = (long) Math.ceilDiv(hd.columns(), spacing) * Math.ceilDiv(hd.rows(), spacing)
+                    * Math.ceilDiv(hd.slices(), spacing);
             long lastDepthEnd = 16L * cells + 16L * fineColumns * (hd.slices() / 2)
-                    + 32L * probeCells + 4L * hd.columns() * hd.rows() + 4L * 1920 * 1080;
+                    + (32L * 2 + 16L) * probeCells + 4L * hd.columns() * hd.rows() + 4L * 1920 * 1080;
             assertEquals(lastDepthEnd, hd.bytes(1920, 1080));
         }
     }
@@ -24,9 +26,9 @@ final class RtVolumetricFogTest {
     void oddProbeExtentsRoundUpAndTinyTargetsKeepBothBanks() {
         // 3x5 angular cells, 40 slices, 6x10 integration rays and 1x2x10 probes.
         var odd = new RtVolumetricFog.Grid(3, 5, 40);
-        assertEquals(16L * 600 + 16L * 60 * 20 + 32L * 20 + 4L * (15 + 77), odd.bytes(7, 11));
+        assertEquals(16L * 600 + 16L * 60 * 20 + 80L * 20 + 4L * (15 + 77), odd.bytes(7, 11));
         var tiny = RtVolumetricFog.Grid.fit(1, 1, 0);
-        assertEquals(16L * 40 + 16L * 4 * 20 + 32L * 10 + 8, tiny.bytes(1, 1));
+        assertEquals(16L * 40 + 16L * 4 * 20 + 80L * 10 + 8, tiny.bytes(1, 1));
     }
 
     @Test

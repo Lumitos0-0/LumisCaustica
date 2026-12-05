@@ -569,6 +569,14 @@ public final class CausticaConfig {
                     number("blockLight", "block-light", 1f, 0f, 4f);
             public static final FloatSetting INDIRECT_LIGHT =
                     number("indirectLight", "indirect-light", 1f, 0f, 4f);
+            public static final FloatSetting BLOCK_SIGMA =
+                    number("blockSigma", "denoise.block-sigma", 0.8f, 0f, 2f);
+            public static final FloatSetting GI_SIGMA =
+                    number("giSigma", "denoise.gi-sigma", 1.2f, 0f, 2f);
+            public static final IntSetting PROBE_FRAMES =
+                    clampedInt("caustica.rt.fog.probeFrames", "fog.denoise.max-frames", 64, 1, 254);
+            public static final FloatSetting FIREFLY =
+                    number("firefly", "denoise.luminance-limit", 1000f, 0f, 16000f);
             public static final FloatSetting EDGE_REFINEMENT =
                     number("edgeRefinement", "edge-refinement", 0.8f, 0f, 1f);
             public static final FloatSetting SUN_STRENGTH =

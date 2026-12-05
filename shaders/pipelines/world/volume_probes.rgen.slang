@@ -9,7 +9,7 @@ import math;
 import sky;
 import medium;
 
-// Four power-weighted rectangle proposals share one visibility ray. A particle
+// The preset controls the number of power-weighted proposals per visibility ray. A particle
 // receives light from all directions; only a surface receiver has a cosine term.
 float3 rectangleLight(WorldPush f, float3 pos, float3 axis, bool surface, inout uint seed) {
     if (f.lightCount == 0u || pc.lightBufAddr == 0 || f.risCandidates == 0u) return float3(0.0);
@@ -19,9 +19,10 @@ float3 rectangleLight(WorldPush f, float3 pos, float3 axis, bool surface, inout 
     float weightSum = 0.0;
     float3 chosen = float3(0.0), chosenDir = float3(0,1,0);
     float chosenDistance = 0.0;
-    for (uint i = 0u; i < 4u; ++i) {
+    uint count = f.fogGrid.z >= 72 ? 32u : (f.fogGrid.z >= 56 ? 12u : 4u);
+    for (uint i = 0u; i < count; ++i) {
         uint id;
-        selectLightGridLight(cell, hasCell && i < 3u, seed, id);
+        selectLightGridLight(cell, hasCell && (i & 3u) != 3u, seed, id);
         Light light = ConstPtr<Light>(pc.lightBufAddr)[id];
         float u = 2.0 * rndf(seed) - 1.0;
         float v = 2.0 * rndf(seed) - 1.0;
@@ -50,7 +51,7 @@ float3 rectangleLight(WorldPush f, float3 pos, float3 axis, bool surface, inout 
         float waterDistance = vis.waterHitT > 0.0 ? min(vis.waterHitT, chosenDistance) : chosenDistance;
         tr *= exp(-waterExtinction(f.waterParams.xyz) * waterDistance);
     }
-    return chosen * tr * (weightSum * 0.25);
+    return chosen * tr * (weightSum / float(count));
 }
 
 float3 phaseDirection(float3 axis, float g, inout uint seed) {
@@ -95,12 +96,17 @@ float3 diffuseBounce(WorldPush f, float3 pos, float3 viewRay, inout uint seed) {
 }
 
 // Reject probes behind the first primary surface along their own sampling ray.
-bool reachable(WorldPush f, float2 uv, float axial) {
+float firstDepth(WorldPush f, float2 uv) {
     uint2 size;
     outImage.GetDimensions(size.x,size.y);
     int2 pixel = clamp(int2(floor(uv*float2(size)-f.jitter)), int2(0), int2(size)-1);
-    float first = ConstPtr<float>(fogDepthAddress(f))[uint(pixel.y)*size.x+uint(pixel.x)];
-    return axial <= first;
+    return ConstPtr<float>(fogDepthAddress(f))[uint(pixel.y)*size.x+uint(pixel.x)];
+}
+
+float3 limitRadiance(float3 value, float limit) {
+    float energy = luminance(value);
+    if (limit > 0.0 && energy > limit) value *= limit / energy;
+    return value;
 }
 
 [shader("raygeneration")]
@@ -118,38 +124,64 @@ void main() {
     float3 jitter = float3(rndf(seed), rndf(seed), rndf(seed)) - 0.5;
     float3 sampleCoord = uvw + 0.65 * jitter / float3(dims);
     float sampleDepth = sliceDepth(sampleCoord.z, f.fogOptions.y);
-    DevicePtr<float4> dst = DevicePtr<float4>(probeAddress(f,uint(f.fogGrid.w)));
-    if (!reachable(f,uvw.xy,z)) {
-        dst[idx] = float4(0.0);
+    DevicePtr<ProbeSample> dst = DevicePtr<ProbeSample>(probeAddress(f,uint(f.fogGrid.w)));
+    ProbeSample result;
+    result.direct = float4(0.0);
+    result.bounce = float4(0.0);
+    float first = firstDepth(f,uvw.xy);
+    if (first < z) {
+        dst[idx] = result;
         return;
     }
-    if (!reachable(f,sampleCoord.xy,sampleDepth)) {
+    if (firstDepth(f,sampleCoord.xy) < sampleDepth) {
         sampleCoord = uvw;
         sampleDepth = z;
     }
     float3 pos = volumePosition(f, sampleCoord.xy, sampleDepth);
     float3 origin, dir;
     worldCameraRay(f, sampleCoord.xy * 2.0 - 1.0, origin, dir);
-    float3 value = float3(0.0);
-    if (f.fogLighting.x > 0.0) value += f.fogLighting.x * rectangleLight(f, pos, dir, false, seed);
-    if (f.fogLighting.y > 0.0) value += f.fogLighting.y * diffuseBounce(f, pos, dir, seed);
-    float4 clip = mul(f.prevViewProj, float4(center - f.camOffset + f.camDelta, 1.0));
-    if (f.fogTemporal.x > 0.0 && f.fogLighting.w > 0.0 && clip.w > 0.0 && clip.w < f.fogOptions.y) {
-        float3 prev = float3(0.5 + 0.5*clip.xy/clip.w, sliceIndex(clip.w,f.fogOptions.y,f.fogGrid.z)/float(f.fogGrid.z));
-        if (all(prev >= 0.0) && all(prev <= 1.0)) {
-            float3 p = clamp(prev*float3(dims)-0.5,float3(0.0),float3(dims-1u));
+    float width = sliceDepth((float(cell.z)+1.0)/float(dims.z),f.fogOptions.y)
+                - sliceDepth(float(cell.z)/float(dims.z),f.fogOptions.y);
+    float clearance = min(3.0,(first-z)/max(width,0.001));
+    float3 direct = float3(0.0), bounce = float3(0.0);
+    if (f.fogLighting.x > 0.0) direct = limitRadiance(rectangleLight(f,pos,dir,false,seed), f.fogFilter.w);
+    if (f.fogLighting.y > 0.0) bounce = limitRadiance(diffuseBounce(f,pos,dir,seed), f.fogFilter.w);
+    float age = 1.0;
+    float4 clip = mul(f.prevViewProj,float4(center-f.camOffset+f.camDelta,1.0));
+    if (f.fogLighting.w > 0.0 && f.fogFilter.z > 1.0 && clip.w > 0.0 && clip.w < f.fogOptions.y) {
+        float3 prev = float3(0.5+0.5*clip.xy/clip.w,sliceIndex(clip.w,f.fogOptions.y,f.fogGrid.z)/float(f.fogGrid.z));
+        float3 p = prev*float3(dims)-0.5;
+        if (all(p >= -0.001) && all(p <= float3(dims-1u)+0.001)) {
+            p = clamp(p,float3(0.0),float3(dims-1u));
             uint3 base = uint3(floor(p));
             float3 fraction = frac(p);
-            float4 old = float4(0.0);
-            ConstPtr<float4> history = ConstPtr<float4>(probeAddress(f,1u-uint(f.fogGrid.w)));
+            float support = 0.0, oldAge = 0.0;
+            float3 oldDirect = float3(0.0), oldBounce = float3(0.0);
+            ConstPtr<ProbeSample> history = ConstPtr<ProbeSample>(probeAddress(f,1u-uint(f.fogGrid.w)));
             [unroll] for (uint i=0u; i<8u; ++i) {
                 uint3 off = uint3(i&1u,(i>>1u)&1u,i>>2u);
                 uint3 at = min(base+off,dims-1u);
                 float3 k = lerp(1.0-fraction,fraction,float3(off));
-                old += k.x*k.y*k.z * history[(at.z*dims.y+at.y)*dims.x+at.x];
+                ProbeSample tap = history[(at.z*dims.y+at.y)*dims.x+at.x];
+                if (tap.direct.w <= 0.0) continue;
+                float weight = k.x*k.y*k.z*(1.0-smoothstep(0.25,1.5,abs(tap.bounce.w-clearance)));
+                oldDirect += weight*tap.direct.rgb;
+                oldBounce += weight*tap.bounce.rgb;
+                oldAge += weight*tap.direct.w;
+                support += weight;
             }
-            if (old.w > 0.5) value = lerp(value, old.rgb/old.w, old.w*f.fogTemporal.x / (1.0 + 0.3*length(p-float3(cell))));
+            if (support > 0.5) {
+                // Fast motion, disocclusion and dynamic water limit temporal lag.
+                float cap = min(f.fogFilter.z,(f.flags & 1u) != 0u ? 24.0 : f.fogFilter.z);
+                cap = 1.0 + (cap-1.0)/(1.0+2.0*length(p-float3(cell)));
+                age = min(cap,1.0+oldAge);
+                float w = 1.0-1.0/age;
+                direct = lerp(direct,oldDirect/support,w);
+                bounce = lerp(bounce,oldBounce/support,w);
+            }
         }
     }
-    dst[idx] = float4(value, 1.0);
+    result.direct = float4(direct,age);
+    result.bounce = float4(bounce,clearance);
+    dst[idx] = result;
 }

@@ -79,13 +79,14 @@ void main() {
     float t = float(f.frameIndex & 4095u);
     float3 u = frac(float3(randomShift(seed), randomShift(seed+1u), randomShift(seed+2u))
                     + t * float3(0.81917251, 0.67104361, 0.54970048));
-    float3 coord = (float3(cell) + u) / dims;
+    float3 coord = (float3(cell) + 0.5 + 0.5 * (u - 0.5)) / dims;
     float z = sliceDepth(coord.z, f.fogOptions.y);
     float3 pos = volumePosition(f, coord.xy, z);
     float footprint = 0.0;
     if (waterMedium) {
         float3 next = volumePosition(f, coord.xy + float2(1.0 / dims.x, 0.0), z);
-        footprint = max(0.08, 0.5 * length(next - pos));
+        float3 above = volumePosition(f, coord.xy + float2(0.0, 1.0 / dims.y), z);
+        footprint = max(0.08, 0.5 * max(length(next-pos),length(above-pos)));
     }
     SkyState sky = skyState(f);
     float2 disc = frac(float2(randomShift(seed+3u), randomShift(seed+4u)) + t * float2(0.75487767, 0.56984029));

@@ -12,16 +12,25 @@ public uint64_t bankAddress(WorldPush f, uint bank) {
 public uint64_t prefixAddress(WorldPush f) { return f.fogBufferAddr + uint64_t(cellCount(f)) * 16u; }
 // Four angular samples share each pair of axial steps. Each prefix is float4.
 public uint2 fineGrid(WorldPush f) { return 2u * uint2(f.fogGrid.xy); }
-public uint3 probeGrid(WorldPush f) { return (uint3(f.fogGrid.xyz) + 3u) / 4u; }
+public uint3 probeGrid(WorldPush f) {
+    uint spacing = f.fogGrid.z >= 72 ? 3u : 4u;
+    return (uint3(f.fogGrid.xyz)+spacing-1u)/spacing;
+}
 public uint probeCount(WorldPush f) {
     uint3 d = probeGrid(f);
     return d.x * d.y * d.z;
 }
+// The two raw history banks retain independent scene-linear radiance channels.
+public struct ProbeSample {
+    public float4 direct; // RGB and effective sample count (zero = unreachable)
+    public float4 bounce; // RGB and distance to primary geometry in probe slices
+};
 public uint64_t probeAddress(WorldPush f, uint bank) {
     return prefixAddress(f) + uint64_t(cellCount(f)) * 32u
-        + uint64_t(bank * probeCount(f)) * 16u;
+        + uint64_t(bank * probeCount(f)) * 32u;
 }
-public uint64_t boundsAddress(WorldPush f) { return probeAddress(f, 2u); }
+public uint64_t filteredAddress(WorldPush f) { return probeAddress(f, 2u); }
+public uint64_t boundsAddress(WorldPush f) { return filteredAddress(f) + uint64_t(probeCount(f)) * 16u; }
 public uint64_t fogDepthAddress(WorldPush f) { return boundsAddress(f) + uint64_t(columnCount(f)) * 4u; }
 
 public float sliceDepth(float u, float range) { return range * u * (0.25 + 0.75 * u); }

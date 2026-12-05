@@ -56,6 +56,10 @@ public final class RtVideoOptions {
             fogNumber("fogRange", CausticaConfig.Rt.Fog.RANGE, 16, 88, 1),
             fogNumber("fogBlockLight", CausticaConfig.Rt.Fog.BLOCK_LIGHT, 0, 40, 10),
             fogNumber("fogIndirectLight", CausticaConfig.Rt.Fog.INDIRECT_LIGHT, 0, 40, 10),
+            fogNumber("fogBlockSigma", CausticaConfig.Rt.Fog.BLOCK_SIGMA, 0, 40, 20),
+            fogNumber("fogGiSigma", CausticaConfig.Rt.Fog.GI_SIGMA, 0, 40, 20),
+            fogProbeFrames(),
+            fogNumber("fogFirefly", CausticaConfig.Rt.Fog.FIREFLY, 0, 16000, 1),
             fogNumber("fogEdgeRefinement", CausticaConfig.Rt.Fog.EDGE_REFINEMENT, 0, 100, 100),
             fogNumber("fogSun", CausticaConfig.Rt.Fog.SUN_STRENGTH, 0, 40, 10),
             fogTint("fogSunTint", CausticaConfig.Rt.Fog.SUN_TINT),
@@ -179,9 +183,18 @@ public final class RtVideoOptions {
         String key = "caustica.options.rt." + name;
         return new OptionInstance<>(key, OptionInstance.cachedConstantTooltip(Component.translatable(key + ".tooltip")),
                 (caption, value) -> Options.genericValueLabel(caption, Component.literal(
-                        scale == 1 ? value + " m" : Float.toString((float) value / scale))),
+                        scale == 1 ? value + (setting == CausticaConfig.Rt.Fog.RANGE
+                                || setting == CausticaConfig.Rt.Fog.WATER_RANGE ? " m" : "") : Float.toString((float) value / scale))),
                 new OptionInstance.IntRange(min, max), Math.round(setting.value() * scale),
                 value -> setting.set((float) value / scale));
+    }
+
+    private static OptionInstance<Integer> fogProbeFrames() {
+        String key = "caustica.options.rt.fogProbeFrames";
+        IntSetting setting = CausticaConfig.Rt.Fog.PROBE_FRAMES;
+        return new OptionInstance<>(key, OptionInstance.cachedConstantTooltip(Component.translatable(key + ".tooltip")),
+                (caption, value) -> Options.genericValueLabel(caption, Component.literal(Integer.toString(value))),
+                new OptionInstance.IntRange(1, 254), setting.value(), setting::set);
     }
 
     private static OptionInstance<String> fogTint(String name, StringSetting setting) {
