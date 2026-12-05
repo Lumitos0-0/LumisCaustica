@@ -10,7 +10,18 @@ public uint64_t bankAddress(WorldPush f, uint bank) {
     return f.fogBufferAddr + uint64_t(bank * cellCount(f)) * 8u;
 }
 public uint64_t prefixAddress(WorldPush f) { return f.fogBufferAddr + uint64_t(cellCount(f)) * 16u; }
-public uint64_t boundsAddress(WorldPush f) { return f.fogBufferAddr + uint64_t(cellCount(f)) * 32u; }
+// Four angular samples share each pair of axial steps. Each prefix is float4.
+public uint2 fineGrid(WorldPush f) { return 2u * uint2(f.fogGrid.xy); }
+public uint3 probeGrid(WorldPush f) { return (uint3(f.fogGrid.xyz) + 3u) / 4u; }
+public uint probeCount(WorldPush f) {
+    uint3 d = probeGrid(f);
+    return d.x * d.y * d.z;
+}
+public uint64_t probeAddress(WorldPush f, uint bank) {
+    return prefixAddress(f) + uint64_t(cellCount(f)) * 32u
+        + uint64_t(bank * probeCount(f)) * 16u;
+}
+public uint64_t boundsAddress(WorldPush f) { return probeAddress(f, 2u); }
 public uint64_t fogDepthAddress(WorldPush f) { return boundsAddress(f) + uint64_t(columnCount(f)) * 4u; }
 
 public float sliceDepth(float u, float range) { return range * u * (0.25 + 0.75 * u); }

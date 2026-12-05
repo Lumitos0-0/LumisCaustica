@@ -722,7 +722,7 @@ public final class RtComposite {
                             RtDeviceBringup.worldPrimaryRaygenShader(),
                             RtDeviceBringup.worldRaygenShader(),
                             "volume_bounds.rgen.spv", "volume_inject.rgen.spv",
-                            "volume_integrate.rgen.spv", "volume_resolve.rgen.spv"},
+                            "volume_integrate.rgen.spv", "volume_resolve.rgen.spv", "volume_probes.rgen.spv"},
                     new String[]{"sky.rmiss.spv", "guide.rmiss.spv"},
                     "closest_hit.rchit.spv", "any_hit.rahit.spv",
                     WorldPushConstantsData.BYTE_SIZE, bindlessTextureCapacity);
@@ -1132,7 +1132,7 @@ public final class RtComposite {
                     level != null && Level.OVERWORLD.equals(level.dimension()) ? level : null,
                     flags, level == null ? 0 : terrain.blockY - level.getSeaLevel(), frameCounter,
                     mvCamDeltaX * mvCamDeltaX + mvCamDeltaY * mvCamDeltaY + mvCamDeltaZ * mvCamDeltaZ,
-                    sky.celestial(), waterParams);
+                    sky.celestial(), waterParams, terrain.lightGeneration());
             new WorldPushData(
                     frameInvViewProj,
                     new Float3((float) (camX - terrain.blockX), (float) (camY - terrain.blockY),
@@ -1169,7 +1169,7 @@ public final class RtComposite {
                     // Must be the SAME value the exposure resolve divides out this frame (it reads it
                     // from the same RtExposure accessor), or the two stop cancelling.
                     exposure.preExposure(),
-                    fog.address(), fog.options(), fog.grid(), fog.temporal(), fog.sun(), fog.moon()
+                    fog.address(), fog.options(), fog.grid(), fog.temporal(), fog.sun(), fog.moon(), fog.lighting()
             ).write(push);
             pushBuf.flush(0L, WORLD_PUSH_SIZE);
             // Upload any entity textures registered this frame into the bindless set before the trace.
@@ -1251,7 +1251,7 @@ public final class RtComposite {
             // Composite the current volume onto reconstructed scene color so surface motion vectors
             // cannot reproject in-scattering onto a moving foreground silhouette.
             if (fog.address() != 0L) {
-                volumetricFog.record(ctx, active, cmd, stack, pushConstants, fog.grid(), displayW, displayH);
+                volumetricFog.record(ctx, active, cmd, stack, pushConstants, fog, displayW, displayH);
             }
 
             // Auto-exposure meters rrOutput (the post-RR, denoised/converged image), not the raw

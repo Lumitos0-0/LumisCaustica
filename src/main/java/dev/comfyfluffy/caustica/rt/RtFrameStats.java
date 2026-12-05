@@ -70,6 +70,7 @@ public final class RtFrameStats {
                     "frame.traceIndirect",
                     "frame.volumeBounds",
                     "frame.volumeLighting",
+                    "frame.volumeProbes",
                     "frame.volumeIntegration",
                     "frame.volumeResolve",
                     "frame.exposure",

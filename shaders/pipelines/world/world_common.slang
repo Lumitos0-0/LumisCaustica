@@ -94,6 +94,7 @@ public struct WorldPush {
     public float4   fogTemporal;      // history weight, wave focus, altitude offset, allow interleaved lighting
     public float4   fogSun;           // linear BT.709 tint, independent radiance multiplier
     public float4   fogMoon;
+    public float4   fogLighting;      // block gain, diffuse bounce gain, edge refinement, probe-history validity
 };
 
 // Reverse-Z unprojection retains translations embedded in the projection by camera bobbing.
@@ -191,6 +192,7 @@ public struct Payload {
 };
 
 public static const uint PAYLOAD_WATER_INTERFACE_QUERY = 256u;
+public static const uint PAYLOAD_DISTANCE_QUERY = 512u;
 public static const uint PAYLOAD_SHOW_CELESTIAL = 4u;
 // Set by world.rchit on a terrain hit whose prim carries TERRAIN_PRIM_IN_LIGHT_BUFFER: this emitter is
 // RIS-sampled, so raygen gates its direct-hit emission on diffuse continuation rays (no double count).

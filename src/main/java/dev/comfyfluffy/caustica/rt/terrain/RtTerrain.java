@@ -235,6 +235,10 @@ public final class RtTerrain {
         return table.address();
     }
 
+    public long lightGeneration() {
+        return lightGrid.published().generation();
+    }
+
     /** RIS-sampled global light buffer device address, or 0 while no lights are published. */
     public long lightBufferAddress() {
         return lightGrid.published().lightAddress();

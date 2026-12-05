@@ -208,6 +208,10 @@ float3 applyBreaking(float3 albedo709, uint rayCone, float3 rayOrigin, float3 ra
 
 [shader("closesthit")]
 void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) {
+    if (payload.flags == PAYLOAD_DISTANCE_QUERY) {
+        payload.hitT = RayTCurrent();
+        return;
+    }
     if (payload.flags == PAYLOAD_WATER_INTERFACE_QUERY) {
         // The visibility probe needs only the nearest outward-facing fluid boundary.
         payload.flags = MATERIAL_OPAQUE;

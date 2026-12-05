@@ -2,6 +2,8 @@ import world_common;
 import volume_grid;
 import bindings;
 import medium;
+import world_core;
+import trace;
 
 float4 tent(float2 f) {
     return float4((1.0-f.x)*(1.0-f.y), f.x*(1.0-f.y), (1.0-f.x)*f.y, f.x*f.y);
@@ -14,14 +16,14 @@ float4 layerValue(ConstPtr<float4> prefixes, uint base, uint4 c, float4 w) {
 
 float4 resolveSegment(WorldPush f, uint4 columns, float4 weights, float depth,
                       float nearDepth, float3 absorptionPerDepth) {
-    uint n = uint(f.fogGrid.z);
+    uint n = uint(f.fogGrid.z) / 2u;
     if (depth <= nearDepth) return float4(0.0, 0.0, 0.0, 1.0);
     float range = f.fogOptions.y;
-    uint i = min(uint(floor(sliceIndex(depth, range, f.fogGrid.z))), n-1u);
+    uint i = min(uint(floor(sliceIndex(depth, range, int(n)))), n-1u);
     float a = max(nearDepth, sliceDepth(float(i) / float(n), range));
     float b = sliceDepth(float(i+1u) / float(n), range);
     float part = saturate((depth - a) / max(b-a, 0.00001));
-    uint stride = columnCount(f);
+    uint stride = 4u * columnCount(f);
     ConstPtr<float4> prefixes = ConstPtr<float4>(prefixAddress(f));
     float4 lo = float4(0.0);
     if (i > 0u) lo = layerValue(prefixes, (i-1u)*stride, columns, weights);
@@ -36,7 +38,7 @@ void main() {
     WorldPush f = ConstPtr<WorldPush>(pc.worldPushAddr)[0];
     uint2 pixel = DispatchRaysIndex().xy;
     float2 uv = (float2(pixel) + 0.5) / float2(DispatchRaysDimensions().xy);
-    uint2 grid = uint2(f.fogGrid.xy), size;
+    uint2 grid = fineGrid(f), size;
     outImage.GetDimensions(size.x, size.y);
     float2 p = clamp(uv * float2(grid) - 0.5, float2(0.0), float2(grid - 1u));
     uint2 a = uint2(floor(p)), b = min(a+1u, grid-1u);
@@ -60,6 +62,16 @@ void main() {
     float4 fog = float4(0.0);
     if (farthest-nearest <= max(0.04, 0.01*nearest)) {
         fog = resolveSegment(f, columns, weights, dot(z,coverage), nearDepth, absorption);
+    } else if (f.fogLighting.z > 0.0) {
+        // Disocclusion at display resolution: a cutout-aware primary ray resolves
+        // which surface covers this pixel. Bounds guarantee prefixes through farthest.
+        float axialScale = max(0.0001, mul(f.curViewProj, float4(dir,0.0)).w);
+        float limit = max(RAY_TMIN, (farthest-nearDepth)/axialScale);
+        Payload hit = makeRadiancePayload(PAYLOAD_DISTANCE_QUERY, 0u);
+        TraceRay(topLevelAS, RAY_FLAG_NONE, CULL_PRIMARY, SBT_RADIANCE, SBT_STRIDE_BUCKET,
+                 MISS_GUIDE, makeRay(origin, 0.0, dir, limit), hit);
+        float depth = hit.hitT < 0.0 ? farthest : min(farthest, nearDepth+hit.hitT*axialScale);
+        fog = resolveSegment(f, columns, weights, depth, nearDepth, absorption);
     } else {
         // At a silhouette, mix the separately terminated rays by coverage.
         for (int j=0; j<4; ++j) {

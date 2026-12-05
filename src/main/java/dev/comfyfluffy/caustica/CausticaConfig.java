@@ -565,6 +565,12 @@ public final class CausticaConfig {
             public static final IntSetting QUALITY =
                     clampedInt("caustica.rt.fog.quality", "fog.quality", 1, 0, 2);
 
+            public static final FloatSetting BLOCK_LIGHT =
+                    number("blockLight", "block-light", 1f, 0f, 4f);
+            public static final FloatSetting INDIRECT_LIGHT =
+                    number("indirectLight", "indirect-light", 1f, 0f, 4f);
+            public static final FloatSetting EDGE_REFINEMENT =
+                    number("edgeRefinement", "edge-refinement", 0.8f, 0f, 1f);
             public static final FloatSetting SUN_STRENGTH =
                     number("sunStrength", "sun.strength", 1f, 0f, 4f);
             public static final StringSetting SUN_TINT = tint("sunTint", "sun.tint");

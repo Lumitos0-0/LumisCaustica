@@ -27,6 +27,12 @@
 	"caustica.options.rt.glow": "Entity Glow Outline",
 	"caustica.options.rt.glow.tooltip": "Draw the vanilla Glowing-effect outline (through walls) around glowing entities.",
 
+	"caustica.options.rt.fogBlockLight": "Block Light in Fog",
+	"caustica.options.rt.fogBlockLight.tooltip": "Scale direct and reflected light from sampled block emitters.",
+	"caustica.options.rt.fogIndirectLight": "Bounced Light in Fog",
+	"caustica.options.rt.fogIndirectLight.tooltip": "Scale light reflected from one diffuse surface into air or water.",
+	"caustica.options.rt.fogEdgeRefinement": "Light Shaft Edge Refinement",
+	"caustica.options.rt.fogEdgeRefinement.tooltip": "Refine shaft edges with shadow rays and resolve geometry silhouettes at display resolution. Zero disables the extra rays.",
 	"caustica.options.rt.fogSun": "Sun Fog Intensity",
 	"caustica.options.rt.fogSun.tooltip": "Adjust sunlight scattered by air and water. Zero removes the sun contribution.",
 	"caustica.options.rt.fogSunTint": "Sun Fog Tint",
