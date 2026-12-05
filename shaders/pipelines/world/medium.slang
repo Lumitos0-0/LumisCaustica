@@ -15,6 +15,11 @@ public float3 waterExtinction(float3 tint) {
     return WATER_ABSORB_FLOOR + WATER_DENSITY * (float3(1.0, 1.0, 1.0) - clamp(tint, 0.0, 1.0));
 }
 
+// RTX Remix Minecraft water.conf specifies transmittance at 20 metres.
+public float3 fogWaterExtinction(WorldPush f) {
+    return f.fogGrid.z == 64 ? -log(float3(0.6,0.9,0.89))/20.0 : waterExtinction(f.waterParams.xyz);
+}
+
 // A non-water dielectric's tint is a filter over one block of travel rather than a biome water colour, so
 // it maps to extinction by inverting Beer-Lambert over that reference distance: transmittance t after one
 // block means sigma = -ln(t). `transmission` scales that transmittance, so it keeps the sense the
@@ -80,7 +85,8 @@ public void mediumPop(inout MediumStack stack) {
 public Medium makeDielectricMedium(bool isWater, float ior, float3 tint, float transmission) {
     Medium m;
     m.ior = ior;
-    m.extinction = isWater ? waterExtinction(tint) : volumeExtinction(tint, transmission);
+    m.extinction = isWater ? (worldPush.fogGrid.z == 64 ? fogWaterExtinction(worldPush) : waterExtinction(tint))
+            : volumeExtinction(tint, transmission);
     m.water = isWater;
     return m;
 }
