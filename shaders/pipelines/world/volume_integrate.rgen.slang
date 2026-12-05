@@ -70,7 +70,7 @@ float3 resolveDisc(WorldPush f, DiscField d, float invWeight, float3 axis, float
 
     // Integrate the angular area of the fine cell as well as its depth. The
     // pattern is symmetric and changes orientation by slice, never by frame.
-    uint taps = f.fogGrid.z >= 72 ? 4u : (f.fogGrid.z >= 56 ? 2u : 1u);
+    uint taps = (remixGrid(f) || f.fogGrid.z >= 72) ? 4u : (f.fogGrid.z >= 56 ? 2u : 1u);
     float3 resolved = float3(0.0);
     float angle = 6.2831853*rotation;
     float2 basis = float2(cos(angle),sin(angle));
@@ -117,7 +117,7 @@ void main() {
     float3 sun = incident(f, sky, dir, sky.sunDir, sky.sunAngularRadius, sky.sunIlluminance, f.fogSun);
     float3 moon = incident(f, sky, dir, sky.moonDir, sky.moonAngularRadius, sky.moonIlluminance, f.fogMoon);
     bool submerged = (f.flags & 1u) != 0u;
-    float3 absorption = submerged ? waterExtinction(f.waterParams.xyz) : float3(0.0);
+    float3 absorption = submerged ? fogWaterExtinction(f) : float3(0.0);
     float3 unitPos = volumePosition(f,uv,1.0);
     float3 pixelDx = volumePosition(f,uv+float2(1.0/float(grid.x),0),1.0)-unitPos;
     float3 pixelDy = volumePosition(f,uv+float2(0,1.0/float(grid.y)),1.0)-unitPos;
@@ -126,16 +126,19 @@ void main() {
     float3 scatter = float3(0.0), eye = float3(1.0);
     float opticalDepth = 0.0, start = 0.0;
     for (uint slice = 0u; slice < count; ++slice) {
-        float axial = sliceDepth(float(slice + 1u) / float(f.fogGrid.z), f.fogOptions.y);
+        float axial = sliceDepth(f,float(slice + 1u) / float(f.fogGrid.z), f.fogOptions.y);
         float end = max(0.0, (axial - nearDepth) * metresPerDepth);
         float mid = 0.5 * (start + end);
         float altitude = max(0.0, origin.y + mid * dir.y + f.fogTemporal.z);
         float density = f.fogOptions.x * (1.0 - smoothstep(0.85 * f.fogOptions.y, f.fogOptions.y, mid));
         if (!submerged) density *= exp(-altitude * f.fogOptions.w);
         float ds = end - start;
-        float particleTau = ds * density;
+        bool spectralWater = submerged && remixGrid(f);
+        float particleTau = spectralWater ? 0.0 : ds * density;
+        float3 scatteringTau = spectralWater ? ds*absorption*float3(0.206,0.999,0.903) : float3(particleTau);
+        if (remixGrid(f) && !submerged) scatteringTau *= lerp(0.999,0.9,saturate(-f.fogOptions.z/0.2));
         float3 tau = ds * absorption + particleTau;
-        if (particleTau > 0.0) {
+        if (any(scatteringTau > 0.0)) {
             DiscField solar = emptyField(), lunar = emptyField();
             float weight = 0.0;
             [unroll] for (uint j=0u; j<4u; ++j) {
@@ -164,7 +167,7 @@ void main() {
                 float4 probe = lerp(probeLo,probeHi,frac(p));
                 if (probe.w > 0.001) source += probe.rgb / probe.w;
             }
-            scatter += eye * (particleTau * pathAverage3(tau)) * source;
+            scatter += eye * (scatteringTau * pathAverage3(tau)) * source;
         }
         eye *= exp(-tau);
         opticalDepth += particleTau;

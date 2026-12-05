@@ -50,7 +50,7 @@ public float3 sampleLight(WorldPush f, float3 pos, float3 light, float footprint
     }
     float f0 = ((WATER_IOR - 1.0) / (WATER_IOR + 1.0));
     float transmission = (1.0 - f0 * f0) * (1.0 - pow(1.0 - cosI, 5.0));
-    float3 sigma = waterExtinction(f.waterParams.xyz) + f.fogOptions.x;
+    float3 sigma = fogWaterExtinction(f) + (remixGrid(f) ? 0.0 : f.fogOptions.x);
     return min(float3(4.0), skyVisibility * exp(-sigma * hit.hitT) * (transmission * focus));
 }
 

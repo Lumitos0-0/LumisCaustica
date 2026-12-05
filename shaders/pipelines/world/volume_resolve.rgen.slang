@@ -19,9 +19,9 @@ float4 resolveSegment(WorldPush f, uint4 columns, float4 weights, float depth,
     uint n = uint(f.fogGrid.z) / 2u;
     if (depth <= nearDepth) return float4(0.0, 0.0, 0.0, 1.0);
     float range = f.fogOptions.y;
-    uint i = min(uint(floor(sliceIndex(depth, range, int(n)))), n-1u);
-    float a = max(nearDepth, sliceDepth(float(i) / float(n), range));
-    float b = sliceDepth(float(i+1u) / float(n), range);
+    uint i = min(uint(floor(sliceIndex(f,depth, range, int(n)))), n-1u);
+    float a = max(nearDepth, sliceDepth(f,float(i) / float(n), range));
+    float b = sliceDepth(f,float(i+1u) / float(n), range);
     float part = saturate((depth - a) / max(b-a, 0.00001));
     uint stride = 4u * columnCount(f);
     ConstPtr<float4> prefixes = ConstPtr<float4>(prefixAddress(f));
@@ -55,7 +55,7 @@ void main() {
     float nearDepth = mul(f.curViewProj, float4(origin - f.camOffset, 1.0)).w;
     float3 absorption = float3(0.0);
     if ((f.flags & 1u) != 0u) {
-        absorption = waterExtinction(f.waterParams.xyz) / max(0.0001, mul(f.curViewProj, float4(dir, 0.0)).w);
+        absorption = fogWaterExtinction(f) / max(0.0001, mul(f.curViewProj, float4(dir, 0.0)).w);
     }
     float nearest = min(min(z.x,z.y), min(z.z,z.w));
     float farthest = max(max(z.x,z.y), max(z.z,z.w));

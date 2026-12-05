@@ -563,7 +563,7 @@ public final class CausticaConfig {
             public static final FloatSetting HEIGHT_FALLOFF =
                     number("heightFalloff", "height-falloff", 0.012f, 0f, 0.1f);
             public static final IntSetting QUALITY =
-                    clampedInt("caustica.rt.fog.quality", "fog.quality", 1, 0, 2);
+                    clampedInt("caustica.rt.fog.quality", "fog.quality", 1, 0, 3);
 
             public static final FloatSetting BLOCK_LIGHT =
                     number("blockLight", "block-light", 1f, 0f, 4f);

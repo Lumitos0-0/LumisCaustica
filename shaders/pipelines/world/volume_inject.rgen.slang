@@ -17,7 +17,7 @@ bool readHistory(WorldPush f, float3 center, uint3 cell, out float3 sun, out flo
     float4 clip = mul(f.prevViewProj, float4(center - f.camOffset + f.camDelta, 1.0));
     if (clip.w <= 0.0 || clip.w >= f.fogOptions.y) return false;
     float3 p = float3((0.5 + 0.5 * clip.xy / clip.w) * float2(f.fogGrid.xy),
-                      sliceIndex(clip.w, f.fogOptions.y, f.fogGrid.z)) - 0.5;
+                      sliceIndex(f,clip.w, f.fogOptions.y, f.fogGrid.z)) - 0.5;
     if (any(p < -0.001) || any(p > float3(f.fogGrid.xyz - 1) + 0.001)) return false;
     shift = length(p - float3(cell));
     p = clamp(p, float3(0.0), float3(f.fogGrid.xyz - 1));
@@ -63,7 +63,7 @@ void main() {
 
     float3 dims = float3(f.fogGrid.xyz);
     float3 centerCoord = (float3(cell) + 0.5) / dims;
-    float depth = sliceDepth(centerCoord.z, f.fogOptions.y);
+    float depth = sliceDepth(f,centerCoord.z, f.fogOptions.y);
     float3 center = volumePosition(f, centerCoord.xy, depth);
     float3 oldSun, oldMoon;
     float shift;
@@ -80,7 +80,7 @@ void main() {
     float3 u = frac(float3(randomShift(seed), randomShift(seed+1u), randomShift(seed+2u))
                     + t * float3(0.81917251, 0.67104361, 0.54970048));
     float3 coord = (float3(cell) + 0.5 + 0.5 * (u - 0.5)) / dims;
-    float z = sliceDepth(coord.z, f.fogOptions.y);
+    float z = sliceDepth(f,coord.z, f.fogOptions.y);
     float3 pos = volumePosition(f, coord.xy, z);
     float footprint = 0.0;
     if (waterMedium) {

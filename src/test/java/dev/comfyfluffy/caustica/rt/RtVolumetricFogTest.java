@@ -32,6 +32,18 @@ final class RtVolumetricFogTest {
     }
 
     @Test
+    void remixAllocatesIndependentReservoirAndRadianceDepths() {
+        var g = RtVolumetricFog.Grid.fit(1920, 1080, 3);
+        assertEquals(new RtVolumetricFog.Grid(240, 135, 64), g);
+        long columns = 240L * 135;
+        long probesPerLayer = 60L * 34;
+        assertEquals(48L * columns * 64 + 80L * probesPerLayer * 64
+                + 32L * probesPerLayer * 128 + 4L * (columns + 1920L * 1080), g.bytes(1920, 1080));
+        assertEquals(g, RtVolumetricFog.Grid.fit(3840, 2160, 3));
+        assertEquals(new RtVolumetricFog.Grid(1, 1, 64), RtVolumetricFog.Grid.fit(1, 1, 3));
+    }
+
+    @Test
     void gridRetainsAspectAndSupportsTinyTargets() {
         var small = RtVolumetricFog.Grid.fit(1, 1, 0);
         assertEquals(1, small.columns());

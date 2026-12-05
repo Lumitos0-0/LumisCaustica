@@ -1,6 +1,7 @@
 module volume_grid;
 
 import world_common;
+import remix_froxel;
 
 // Both visibility banks store RGB transmittance for the sun and the moon. Prefixes
 // store absolute scene radiance and particulate optical depth at each slice exit.
@@ -14,7 +15,9 @@ public uint64_t prefixAddress(WorldPush f) { return f.fogBufferAddr + uint64_t(c
 public uint2 fineGrid(WorldPush f) { return 2u * uint2(f.fogGrid.xy); }
 public uint3 probeGrid(WorldPush f) {
     uint spacing = f.fogGrid.z >= 72 ? 3u : 4u;
-    return (uint3(f.fogGrid.xyz)+spacing-1u)/spacing;
+    uint3 dims = (uint3(f.fogGrid.xyz)+spacing-1u)/spacing;
+    if (f.fogGrid.z == 64) dims.z = 64u;
+    return dims;
 }
 public uint probeCount(WorldPush f) {
     uint3 d = probeGrid(f);
@@ -30,11 +33,28 @@ public uint64_t probeAddress(WorldPush f, uint bank) {
         + uint64_t(bank * probeCount(f)) * 32u;
 }
 public uint64_t filteredAddress(WorldPush f) { return probeAddress(f, 2u); }
-public uint64_t boundsAddress(WorldPush f) { return filteredAddress(f) + uint64_t(probeCount(f)) * 16u; }
+public bool remixGrid(WorldPush f) { return f.fogGrid.z == 64; }
+public uint3 reservoirGrid(WorldPush f) { return uint3((uint2(f.fogGrid.xy)+3u)/4u,128u); }
+public uint64_t reservoirAddress(WorldPush f, uint bank) {
+    uint3 dims = reservoirGrid(f);
+    return filteredAddress(f) + uint64_t(probeCount(f))*16u
+        + uint64_t(bank*dims.x*dims.y*dims.z)*16u;
+}
+public uint64_t boundsAddress(WorldPush f) { return reservoirAddress(f,remixGrid(f) ? 2u : 0u); }
 public uint64_t fogDepthAddress(WorldPush f) { return boundsAddress(f) + uint64_t(columnCount(f)) * 4u; }
 
-public float sliceDepth(float u, float range) { return range * u * (0.25 + 0.75 * u); }
-public float sliceIndex(float depth, float range, int slices) {
+// Quadratic froxel depth and its inverse follow dxvk-remix froxel.slangh.
+public float gridNear(WorldPush f) {
+    return 1.0 / mul(f.invViewProj,float4(0,0,1,1)).w;
+}
+public float sliceDepth(WorldPush f, float u, float range) {
+    if (remixGrid(f)) return depthSliceToViewZ(1u,2.0,range,gridNear(f),u,false);
+    return range*u*(0.25+0.75*u);
+}
+public float sliceIndex(WorldPush f, float depth, float range, int slices) {
+    if (remixGrid(f)) {
+        return viewZToDepthSlice(uint(slices),2.0,range,gridNear(f),depth,false);
+    }
     float x = saturate(depth / range);
     return float(slices) * (2.0 * x / (0.25 + sqrt(0.0625 + 3.0 * x)));
 }
@@ -58,7 +78,7 @@ public float3 unpackVisibility(uint word) {
 
 public uint visibleSlices(WorldPush f, uint column) {
     float depth = ConstPtr<float>(boundsAddress(f))[column];
-    return min(uint(f.fogGrid.z), uint(ceil(sliceIndex(depth, f.fogOptions.y, f.fogGrid.z))) + 1u);
+    return min(uint(f.fogGrid.z), uint(ceil(sliceIndex(f,depth, f.fogOptions.y, f.fogGrid.z))) + 1u);
 }
 
 // Integral of exp(-sigma*s) over an interval, divided by interval length.

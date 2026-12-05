@@ -213,7 +213,7 @@ public final class RtVideoOptions {
             "caustica.options.rt.fogQuality",
             OptionInstance.cachedConstantTooltip(Component.translatable("caustica.options.rt.fogQuality.tooltip")),
             (caption, value) -> Component.translatable("caustica.options.rt.fogQuality." + value),
-            new OptionInstance.Enum<>(List.of(0, 1, 2), Codec.INT),
+            new OptionInstance.Enum<>(List.of(0, 1, 2, 3), Codec.INT),
             setting.value(), setting::set);
     }
 

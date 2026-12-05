@@ -723,7 +723,7 @@ public final class RtComposite {
                             RtDeviceBringup.worldRaygenShader(),
                             "volume_bounds.rgen.spv", "volume_inject.rgen.spv",
                             "volume_integrate.rgen.spv", "volume_resolve.rgen.spv", "volume_probes.rgen.spv",
-                            "volume_filter.rgen.spv"},
+                            "volume_filter.rgen.spv", "volume_reservoirs.rgen.spv"},
                     new String[]{"sky.rmiss.spv", "guide.rmiss.spv"},
                     "closest_hit.rchit.spv", "any_hit.rahit.spv",
                     WorldPushConstantsData.BYTE_SIZE, bindlessTextureCapacity);
@@ -1133,7 +1133,10 @@ public final class RtComposite {
                     level != null && Level.OVERWORLD.equals(level.dimension()) ? level : null,
                     flags, level == null ? 0 : terrain.blockY - level.getSeaLevel(), frameCounter,
                     mvCamDeltaX * mvCamDeltaX + mvCamDeltaY * mvCamDeltaY + mvCamDeltaZ * mvCamDeltaZ,
-                    sky.celestial(), waterParams, terrain.lightGeneration());
+                    sky.celestial(), waterParams, terrain.lightGeneration(), level == null ? 0f : level.getRainLevel(1f),
+                    level == null ? 0f : level.getThunderLevel(1f),
+                    level == null || CausticaConfig.Rt.Fog.QUALITY.value() != 3 || camY >= level.getSeaLevel()
+                            ? 0f : 1f - level.getBrightness(net.minecraft.world.level.LightLayer.SKY, cameraBlockPos) / 15f);
             new WorldPushData(
                     frameInvViewProj,
                     new Float3((float) (camX - terrain.blockX), (float) (camY - terrain.blockY),
