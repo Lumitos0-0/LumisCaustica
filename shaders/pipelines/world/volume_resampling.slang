@@ -87,10 +87,10 @@ public float3 shadeVolumeChoice(WorldPush f, float3 pos, float3 axis, float3 uvw
     float3 wi;
     float distance;
     float3 value = evaluateEmitter(f,ConstPtr<Light>(pc.lightBufAddr)[choice.emitter],choice.uv,pos,axis,wi,distance);
-    VisibilityResult vis = visibility(pos,wi,distance-SURF_BIAS);
+    VisibilityResult vis = volumeVisibility(pos,wi,distance-SURF_BIAS);
     if ((f.flags & 1u) != 0u) {
         float waterDistance = vis.waterHitT > 0.0 ? min(vis.waterHitT,distance) : distance;
-        value *= exp(-fogWaterExtinction(f)*waterDistance);
+        value *= exp(-(fogWaterExtinction(f)+f.fogOptions.x)*waterDistance);
     }
     return value*vis.transmittance*choice.normalization;
 }

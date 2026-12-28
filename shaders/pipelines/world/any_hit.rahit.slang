@@ -131,6 +131,11 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     if (bucket == BUCKET_TRANSLUCENT) {
         TerrainPrim pr = ConstPtr<TerrainPrim>(sec.primAddr)[tri];
         MaterialHeader materialHeader = ConstPtr<MaterialHeader>(pc.materialTableAddr)[pr.materialId];
+        if (payload.flags == PAYLOAD_VOLUME_SHADOW && materialHeader.model == MATERIAL_DIELECTRIC) {
+            packAlbedo(payload, unpackAlbedo(payload) * fogPaneTransmission(materialHeader, pr.tint.rgb));
+            IgnoreHit();
+            return;
+        }
         float3 avgColor = max(bt709ToAcesCg(
                 materialHeader.average.rgb * srgbToLinear(pr.tint.rgb)), float3(1.0e-3));
         float3 colorExtinction = max(-log(avgColor), float3(0.0, 0.0, 0.0));

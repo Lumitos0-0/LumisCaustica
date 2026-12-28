@@ -2,6 +2,7 @@ module volume_grid;
 
 import world_common;
 import remix_froxel;
+import bindings;
 
 // Both visibility banks store RGB transmittance for the sun and the moon. Prefixes
 // store absolute scene radiance and particulate optical depth at each slice exit.
@@ -26,7 +27,7 @@ public uint probeCount(WorldPush f) {
 // The two raw history banks retain independent scene-linear radiance channels.
 public struct ProbeSample {
     public float4 direct; // RGB and effective sample count (zero = unreachable)
-    public float4 bounce; // RGB and distance to primary geometry in probe slices
+    public float4 bounce; // RGB and axial depth of the primary surface in metres
 };
 public uint64_t probeAddress(WorldPush f, uint bank) {
     return prefixAddress(f) + uint64_t(cellCount(f)) * 32u
@@ -42,6 +43,28 @@ public uint64_t reservoirAddress(WorldPush f, uint bank) {
 }
 public uint64_t boundsAddress(WorldPush f) { return reservoirAddress(f,remixGrid(f) ? 2u : 0u); }
 public uint64_t fogDepthAddress(WorldPush f) { return boundsAddress(f) + uint64_t(columnCount(f)) * 4u; }
+
+// One optional glass layer per render pixel. RGB565 stores the accumulated
+// straight-through filter. The high half stores axial depth at the first pane.
+public uint64_t paneAddress(WorldPush f, uint2 size) {
+    return fogDepthAddress(f) + uint64_t(size.x*size.y)*4u;
+}
+public uint packPane(float depth, float3 tint) {
+    uint3 q = uint3(round(saturate(tint)*float3(31,63,31)));
+    return (f32tof16(max(depth,0.0001))<<16u) | q.x | (q.y<<5u) | (q.z<<11u);
+}
+public float3 unpackPane(uint pane) {
+    return float3(pane&31u,(pane>>5u)&63u,(pane>>11u)&31u) / float3(31,63,31);
+}
+
+// Bounds are conservative dispatch limits. This is the actual primary
+// depth on the ray through an unjittered grid point.
+public float firstDepth(WorldPush f, float2 uv) {
+    uint2 size;
+    outImage.GetDimensions(size.x,size.y);
+    int2 pixel = clamp(int2(floor(uv*float2(size)-f.jitter)), int2(0), int2(size)-1);
+    return ConstPtr<float>(fogDepthAddress(f))[uint(pixel.y)*size.x+uint(pixel.x)];
+}
 
 // Quadratic froxel depth and its inverse follow dxvk-remix froxel.slangh.
 public float gridNear(WorldPush f) {

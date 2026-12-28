@@ -89,7 +89,8 @@ float3 resolveDisc(WorldPush f, DiscField d, float invWeight, float3 axis, float
         float cone = max(0.08,0.5*depth*max(length(pixelDx),length(pixelDy)));
         resolved += sampleLight(f,pos,wi,cone,radius);
     }
-    return lerp(mean,resolved/float(taps),blend);
+    // Retain a temporally accumulated estimate inside high-contrast beams.
+    return lerp(mean,resolved/float(taps),blend*(remixGrid(f) ? 0.65 : 1.0));
 }
 
 [shader("raygeneration")]
@@ -105,10 +106,11 @@ void main() {
     Footprint fp = footprintAt(uv,uint2(f.fogGrid.xy));
     uint3 pd = probeGrid(f);
     Footprint pp = footprintAt(uv,pd.xy);
-    bool useProbes = any(f.fogLighting.xy > 0.0);
+    bool useProbes = (f.flags & 1u) != 0u || any(f.fogLighting.xy > 0.0);
     uint lastProbe = pd.z;
     float4 probeLo = float4(0.0), probeHi = float4(0.0);
     ConstPtr<float4> probes = ConstPtr<float4>(filteredAddress(f));
+    float columnDepth = firstDepth(f,uv);
     float3 origin, dir;
     worldCameraRay(f, uv * 2.0 - 1.0, origin, dir);
     float nearDepth = mul(f.curViewProj, float4(origin - f.camOffset, 1.0)).w;
@@ -134,11 +136,17 @@ void main() {
         if (!submerged) density *= exp(-altitude * f.fogOptions.w);
         float ds = end - start;
         bool spectralWater = submerged && remixGrid(f);
-        float particleTau = spectralWater ? 0.0 : ds * density;
-        float3 scatteringTau = spectralWater ? ds*absorption*float3(0.206,0.999,0.903) : float3(particleTau);
+        // The path tracer already attenuates surfaces by the carrier water.
+        // Only the adjustable suspended particles attenuate scene colour here.
+        float particleTau = ds * density;
+        float3 scatteringTau = float3(particleTau);
+        if (spectralWater) scatteringTau += ds*absorption*float3(0.206,0.999,0.903);
         if (remixGrid(f) && !submerged) scatteringTau *= lerp(0.999,0.9,saturate(-f.fogOptions.z/0.2));
         float3 tau = ds * absorption + particleTau;
-        if (any(scatteringTau > 0.0)) {
+        // Keep prefixes initialized for the full resolve tent, but never
+        // introduce new radiance after this ray entered solid geometry.
+        float segmentStart = nearDepth + start/metresPerDepth;
+        if (segmentStart < columnDepth && any(scatteringTau > 0.0)) {
             DiscField solar = emptyField(), lunar = emptyField();
             float weight = 0.0;
             [unroll] for (uint j=0u; j<4u; ++j) {
@@ -150,11 +158,13 @@ void main() {
             }
             float3 source = float3(0.0);
             if (weight > 0.0) {
-                float3 a = origin+dir*start, b = origin+dir*end;
-                float startDepth = nearDepth + start/metresPerDepth;
+                float stopDepth = min(columnDepth,axial);
+                float3 a = origin+dir*start, b = origin+dir*((stopDepth-nearDepth)*metresPerDepth);
+                float startDepth = segmentStart;
                 float rotation = frac(float(slice)*0.618033989);
-                if (any(sun > 0.0)) source += sun*resolveDisc(f,solar,1.0/weight,sky.sunDir,sky.sunAngularRadius,a,b,startDepth,axial,pixelDx,pixelDy,rotation);
-                if (any(moon > 0.0)) source += moon*resolveDisc(f,lunar,1.0/weight,sky.moonDir,sky.moonAngularRadius,a,b,startDepth,axial,pixelDx,pixelDy,rotation);
+                if (any(sun > 0.0)) source += sun*resolveDisc(f,solar,1.0/weight,sky.sunDir,sky.sunAngularRadius,a,b,startDepth,stopDepth,pixelDx,pixelDy,rotation);
+                if (any(moon > 0.0)) source += moon*resolveDisc(f,lunar,1.0/weight,sky.moonDir,sky.moonAngularRadius,a,b,startDepth,stopDepth,pixelDx,pixelDy,rotation);
+                source *= saturate(weight/0.5);
             }
             if (useProbes) {
                 float p = clamp((float(slice)+0.5)*float(pd.z)/float(f.fogGrid.z)-0.5,0.0,float(pd.z-1u));
@@ -165,7 +175,8 @@ void main() {
                     lastProbe = lo;
                 }
                 float4 probe = lerp(probeLo,probeHi,frac(p));
-                if (probe.w > 0.001) source += probe.rgb / probe.w;
+                // A thin surviving corner must not expand to full brightness.
+                source += probe.rgb / max(probe.w,0.65);
             }
             scatter += eye * (scatteringTau * pathAverage3(tau)) * source;
         }

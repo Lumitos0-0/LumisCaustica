@@ -212,11 +212,24 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         payload.hitT = RayTCurrent();
         return;
     }
-    if (payload.flags == PAYLOAD_WATER_INTERFACE_QUERY) {
-        // The visibility probe needs only the nearest outward-facing fluid boundary.
+    bool terrainHit = (InstanceID() & (ENTITY_BIT | PARTICLE_BIT)) == 0u;
+    if ((payload.flags == PAYLOAD_VOLUME_BOUNDARY || payload.flags == PAYLOAD_VOLUME_GUIDE)
+            && terrainHit && GeometryIndex() == BUCKET_TRANSLUCENT) {
+        Section paneSection = ConstPtr<Section>(pc.tableAddr)[InstanceID()];
+        uint paneIndex = paneSection.triBase[BUCKET_TRANSLUCENT] + PrimitiveIndex();
+        TerrainPrim pane = ConstPtr<TerrainPrim>(paneSection.primAddr)[paneIndex];
+        MaterialHeader paneHeader = ConstPtr<MaterialHeader>(pc.materialTableAddr)[pane.materialId];
+        if (paneHeader.model == MATERIAL_DIELECTRIC) {
+            payload.flags = MATERIAL_DIELECTRIC;
+            payload.hitT = RayTCurrent();
+            packAlbedo(payload, fogPaneTransmission(paneHeader,pane.tint.rgb));
+            return;
+        }
+    }
+    if (payload.flags == PAYLOAD_VOLUME_BOUNDARY) {
         payload.flags = MATERIAL_OPAQUE;
         payload.hitT = RayTCurrent();
-        if ((InstanceID() & (ENTITY_BIT | PARTICLE_BIT)) == 0u && GeometryIndex() == BUCKET_WATER) {
+        if (terrainHit && GeometryIndex() == BUCKET_WATER) {
             Section section = ConstPtr<Section>(pc.tableAddr)[InstanceID()];
             uint index = section.triBase[BUCKET_WATER] + PrimitiveIndex();
             float3 outward = normalize(ConstPtr<TerrainPrim>(section.primAddr)[index].normal.xyz);

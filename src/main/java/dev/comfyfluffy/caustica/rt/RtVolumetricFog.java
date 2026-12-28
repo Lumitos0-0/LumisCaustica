@@ -42,7 +42,7 @@ final class RtVolumetricFog {
             long visibility = 16L * columns2d * slices;
             long prefixes = 16L * (4 * columns2d) * (slices / 2);
             long reservoirs = slices == 64 ? 32L * Math.ceilDiv(columns, 4) * Math.ceilDiv(rows, 4) * 128 : 0L;
-            return visibility + prefixes + reservoirs + 80L * probes + 4L * (columns2d + (long) width * height);
+            return visibility + prefixes + reservoirs + 80L * probes + 4L * columns2d + 8L * width * height;
         }
     }
 
@@ -85,22 +85,27 @@ final class RtVolumetricFog {
     private long submittedSerial = Long.MIN_VALUE, lastTime;
     private Float4 previousSky, previousWater;
 
+    static float mediumDensity(boolean remix, boolean submerged, float air, float water,
+                               float rain, float thunder, float cave) {
+        if (submerged) return water;
+        if (!remix || air <= 0f) return air;
+        // The air slider scales all environmental coefficients relative to clear air.
+        float clear = 0.012f;
+        float rainy = (float) (-Math.log(0.996) / 10.0);
+        float storm = (float) (-Math.log(0.97) / 10.0);
+        float cavern = (float) (-Math.log(0.85) / 20.0);
+        float environment = clear + rain * (rainy - clear);
+        environment += thunder * (storm - environment);
+        environment += cave * (cavern - environment);
+        return air * (environment / clear);
+    }
+
     Frame prepare(RtContext ctx, int width, int height, Object overworld, int flags, int altitudeOffset,
                   long serial, float cameraMoveSquared, Float4 celestial, Float4 water, long emitterGeneration, float rain, float thunder, float cave) {
         boolean submerged = (flags & 1) != 0;
-        float density = submerged ? Fog.WATER_DENSITY.value() : Fog.DENSITY.value();
         boolean remix = Fog.QUALITY.value() == 3;
-        if (remix) {
-            // One block is one metre. Interpolate optical coefficients between environments.
-            float clear = Fog.DENSITY.value();
-            float rainy = (float) (-Math.log(0.996) / 10.0);
-            float storm = (float) (-Math.log(0.97) / 10.0);
-            float cavern = (float) (-Math.log(0.85) / 20.0);
-            density = clear + rain * (rainy - clear);
-            density += thunder * (storm - density);
-            density += cave * (cavern - density);
-            if (submerged) density = 1f;
-        }
+        float density = mediumDensity(remix, submerged, Fog.DENSITY.value(), Fog.WATER_DENSITY.value(),
+                rain, thunder, cave);
         if (overworld == null || !Fog.ENABLED.value() || density <= 0f) {
             invalidate();
             return OFF;
@@ -116,7 +121,7 @@ final class RtVolumetricFog {
             scratch = ctx.createBuffer(bytes, VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false, "volumetric media");
         }
 
-        float range = remix ? 256f : submerged ? Fog.WATER_RANGE.value() : Fog.RANGE.value();
+        float range = submerged ? Fog.WATER_RANGE.value() : Fog.RANGE.value();
         float focus = submerged && (flags & 16) != 0 ? Fog.WAVE_FOCUS.value() : 0f;
         Float4 sun = sunTint.withGain(Fog.SUN_TINT.get(), Fog.SUN_STRENGTH.value());
         Float4 moon = moonTint.withGain(Fog.MOON_TINT.get(), Fog.MOON_STRENGTH.value());
@@ -135,14 +140,14 @@ final class RtVolumetricFog {
                         && Math.abs(water.z() - previousWater.z()) < 0.08f));
         if (compatible) {
             float weight = Fog.HISTORY.value();
-            if (submerged) weight = Math.min(weight, 0.45f);
+            if (submerged && focus > 0f) weight = Math.min(weight, 0.8f);
             reuse = (float) Math.pow(weight, Math.max(0.35f, elapsed * 60f));
         }
         float blockGain = Fog.BLOCK_LIGHT.value(), bounceGain = Fog.INDIRECT_LIGHT.value();
         float phase = submerged ? Fog.WATER_PHASE.value() : Fog.ANISOTROPY.value();
-        if (remix) phase = submerged ? 0.4f : phase + cave * (-0.2f - phase);
+        if (remix && !submerged) phase += cave * (-0.2f - phase);
         ProbeHistory probes = new ProbeHistory(emitterGeneration, sun, moon, blockGain, bounceGain, phase, density, Fog.FIREFLY.value());
-        boolean settling = remix && probeHistory != null && (Math.abs(probeHistory.phase()-phase) > 0.0001f
+        boolean settling = remix && !submerged && probeHistory != null && (Math.abs(probeHistory.phase()-phase) > 0.0001f
                 || Math.abs(probeHistory.density()-density) > 0.000001f || !next.equals(history));
         settlingFrames = settling ? 8 : Math.max(0, settlingFrames - 1);
         boolean reuseProbes = compatible && (probes.equals(probeHistory) || (remix && probeHistory != null
@@ -160,8 +165,9 @@ final class RtVolumetricFog {
                 new Int4(grid.columns, grid.rows, grid.slices, (int) (serial & 1)),
                 new Float4(reuse, focus, altitudeOffset, elapsed < 0.05f ? 1f : 0f), sun, moon,
                 new Float4(blockGain, bounceGain, Fog.EDGE_REFINEMENT.value(), reuseProbes ? 1f : 0f),
-                remix ? new Float4(1.2f, 1.2f, settlingFrames > 0 ? 8f : 128f, 1000f)
-                        : new Float4(Fog.BLOCK_SIGMA.value(), Fog.GI_SIGMA.value(), Fog.PROBE_FRAMES.value(), Fog.FIREFLY.value()));
+                new Float4(Fog.BLOCK_SIGMA.value(), Fog.GI_SIGMA.value(),
+                        settlingFrames > 0 ? Math.min(8, Fog.PROBE_FRAMES.value()) : Fog.PROBE_FRAMES.value(),
+                        Fog.FIREFLY.value()));
     }
 
     void submitted(long serial) {
@@ -169,6 +175,7 @@ final class RtVolumetricFog {
     }
 
     void invalidate() {
+        settlingFrames = 0;
         history = null;
         probeHistory = null;
         submittedSerial = Long.MIN_VALUE;
@@ -179,7 +186,7 @@ final class RtVolumetricFog {
         Int4 grid = frame.grid();
         pass(ctx, pipeline, cmd, stack, push, 2, grid.x(), grid.y(), "frame.volumeBounds");
         pass(ctx, pipeline, cmd, stack, push, 3, grid.x(), grid.y() * grid.z(), "frame.volumeLighting");
-        if (frame.lighting().x() > 0f || frame.lighting().y() > 0f) {
+        if (history.submerged() || frame.lighting().x() > 0f || frame.lighting().y() > 0f) {
             int spacing = Grid.probeSpacing(grid.z());
             int px = Math.ceilDiv(grid.x(), spacing), py = Math.ceilDiv(grid.y(), spacing), pz = Grid.probeSlices(grid.z());
             if (grid.z() == 64 && frame.lighting().x() > 0f) {

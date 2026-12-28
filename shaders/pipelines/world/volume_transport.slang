@@ -27,19 +27,20 @@ public float3 directionOnDisc(float3 axis, float angle, float2 u) {
 }
 
 public float3 sampleLight(WorldPush f, float3 pos, float3 light, float footprint, float angularRadius) {
-    if ((f.flags & 1u) == 0u) return visibility(pos, light, 10000.0).transmittance;
+    if ((f.flags & 1u) == 0u) return volumeVisibility(pos, light, 10000.0).transmittance;
     if (light.y <= 0.0) return float3(0.0);
     // Follow the submerged leg to the actual fluid surface. The second leg is in air.
     float3 throughWater = -refract(-light, float3(0.0, 1.0, 0.0), 1.0 / WATER_IOR);
-    Payload hit = makeRadiancePayload(PAYLOAD_WATER_INTERFACE_QUERY, 0u);
-    TraceRay(topLevelAS, RAY_FLAG_NONE, CULL_SECONDARY, SBT_RADIANCE, SBT_STRIDE_BUCKET,
-            MISS_GUIDE, makeRay(pos, RAY_TMIN, throughWater, 512.0), hit);
+    float3 paneTint;
+    float pane;
+    Payload hit = traceVolumePath(CULL_SECONDARY,PAYLOAD_VOLUME_BOUNDARY,pos,throughWater,
+                                  RAY_TMIN,512.0,paneTint,pane);
     if (hit.hitT < 0.0 || hit.flags != MATERIAL_WATER) return float3(0.0);
     float3 n = unpackNormal(hit);
     float cosI = saturate(dot(light, n));
     if (cosI <= 0.0) return float3(0.0);
     float3 exitPos = pos + hit.hitT * throughWater;
-    float3 skyVisibility = visibility(exitPos + n * SURF_BIAS, light, 10000.0).transmittance;
+    float3 skyVisibility = paneTint * volumeVisibility(exitPos + n * SURF_BIAS, light, 10000.0).transmittance;
     if (!any(skyVisibility > 0.0)) return float3(0.0);
     float focus = 1.0;
     if ((f.flags & 16u) != 0u && f.fogTemporal.y > 0.0 && n.y > 0.5) {
@@ -50,7 +51,7 @@ public float3 sampleLight(WorldPush f, float3 pos, float3 light, float footprint
     }
     float f0 = ((WATER_IOR - 1.0) / (WATER_IOR + 1.0));
     float transmission = (1.0 - f0 * f0) * (1.0 - pow(1.0 - cosI, 5.0));
-    float3 sigma = fogWaterExtinction(f) + (remixGrid(f) ? 0.0 : f.fogOptions.x);
+    float3 sigma = fogWaterExtinction(f) + f.fogOptions.x;
     return min(float3(4.0), skyVisibility * exp(-sigma * hit.hitT) * (transmission * focus));
 }
 

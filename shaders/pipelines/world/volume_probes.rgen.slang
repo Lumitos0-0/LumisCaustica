@@ -46,8 +46,8 @@ float3 rectangleLight(WorldPush f, float3 pos, float3 axis, bool surface, inout 
         }
     }
     if (chosenDistance <= 0.0) return float3(0.0);
-    VisibilityResult vis = visibility(pos, chosenDir, chosenDistance - SURF_BIAS);
-    float3 tr = vis.transmittance * exp(-((remixGrid(f) && (f.flags & 1u) != 0u) ? 0.0 : f.fogOptions.x) * chosenDistance);
+    VisibilityResult vis = volumeVisibility(pos, chosenDir, chosenDistance - SURF_BIAS);
+    float3 tr = vis.transmittance * exp(-f.fogOptions.x * chosenDistance);
     if ((f.flags & 1u) != 0u) {
         float waterDistance = vis.waterHitT > 0.0 ? min(vis.waterHitT, chosenDistance) : chosenDistance;
         tr *= exp(-fogWaterExtinction(f) * waterDistance);
@@ -80,28 +80,49 @@ float3 bounceSky(WorldPush f, SkyState sky, float3 pos, float3 n, float3 axis,
 float3 diffuseBounce(WorldPush f, float3 pos, float3 viewRay, float2 xi, inout uint seed) {
     // Sample in proportion to HG; the phase cancels against the direction PDF.
     float3 wi = phaseDirection(viewRay, f.fogOptions.z, xi);
-    traceGuide(CULL_SECONDARY, pos, RAY_TMIN, wi, f.fogOptions.y, 0.1, 0.0);
-    if (payload.hitT < 0.0 || payloadMaterial() != MATERIAL_OPAQUE) return float3(0.0);
-    float dist = payload.hitT;
-    float3 n = payloadNormal();
+    float3 paneTint;
+    float pane;
+    Payload surfaceHit = traceVolumePath(CULL_SECONDARY,PAYLOAD_VOLUME_GUIDE,pos,wi,
+                                         RAY_TMIN,f.fogOptions.y,paneTint,pane);
+    if (surfaceHit.hitT < 0.0 || (surfaceHit.flags & PAYLOAD_MATERIAL_MASK) != MATERIAL_OPAQUE)
+        return float3(0.0);
+    float dist = surfaceHit.hitT;
+    float3 n = unpackNormal(surfaceHit);
     if (dot(n, -wi) <= 0.0) return float3(0.0);
-    float3 albedo = saturate(payloadAlbedo()) * (1.0 - saturate(payloadMetalness()));
+    float3 albedo = saturate(unpackAlbedo(surfaceHit)) * (1.0 - saturate(unpackHalf2(surfaceHit.roughMetal).y));
     float3 hit = pos + dist * wi + n * SURF_BIAS;
     SkyState sky = skyState(f);
     float3 light = bounceSky(f, sky, hit, n, sky.sunDir, sky.sunAngularRadius, sky.sunIlluminance, f.fogSun)
                  + bounceSky(f, sky, hit, n, sky.moonDir, sky.moonAngularRadius, sky.moonIlluminance, f.fogMoon);
     if (f.fogLighting.x > 0.0) light += f.fogLighting.x * rectangleLight(f, hit, n, true, seed);
     float3 sigma = float3(f.fogOptions.x);
-    if ((f.flags & 1u) != 0u) sigma = fogWaterExtinction(f) + (remixGrid(f) ? 0.0 : f.fogOptions.x);
-    return albedo * light * exp(-dist * sigma);
+    if ((f.flags & 1u) != 0u) sigma = fogWaterExtinction(f) + f.fogOptions.x;
+    return paneTint * albedo * light * exp(-dist * sigma);
 }
 
-// Reject probes behind the first primary surface along their own sampling ray.
-float firstDepth(WorldPush f, float2 uv) {
-    uint2 size;
-    outImage.GetDimensions(size.x,size.y);
-    int2 pixel = clamp(int2(floor(uv*float2(size)-f.jitter)), int2(0), int2(size)-1);
-    return ConstPtr<float>(fogDepthAddress(f))[uint(pixel.y)*size.x+uint(pixel.x)];
+// Sample the visible sky inside Snell's window in water solid angle.
+// The sky LUT excludes the discs. The same two-leg visibility test as
+// direct lighting keeps a submerged cave dark beneath a solid ceiling.
+float3 waterSky(WorldPush f, float3 pos, float3 view, uint idx) {
+    float t = float(f.frameIndex & 4095u);
+    float2 xi = frac(float2(randomShift(idx+317u),randomShift(idx+359u))
+                   + t*float2(0.75487767,0.56984029));
+    float minCos = sqrt(1.0-1.0/(WATER_IOR*WATER_IOR));
+    float mu = lerp(minCos,1.0,xi.x);
+    float phi = xi.y * 6.2831853;
+    float2 xz = sqrt(max(0.0,1.0-mu*mu))*float2(cos(phi),sin(phi));
+    float3 wi = float3(xz.x,mu,xz.y);
+    float3 air = -refract(-wi,float3(0,1,0),WATER_IOR);
+    if (air.y <= 0.0) return float3(0.0);
+    float3 tr = sampleLight(f,pos,air,4.0,0.0);
+    if (!any(tr > 0.0)) return float3(0.0);
+    SkyState sky = skyState(f);
+    float2 sunUv = skyViewLutUv(sky.viewerRadiusKm,air.y,lightViewCosine(air,sky.sunDir),SKY_VIEW_BODY_SUN);
+    float2 moonUv = skyViewLutUv(sky.viewerRadiusKm,air.y,lightViewCosine(air,sky.moonDir),SKY_VIEW_BODY_MOON);
+    float3 dome = skyViewLut.SampleLevel(sunUv,0.0).rgb * f.fogSun.rgb * f.fogSun.w
+                + skyViewLut.SampleLevel(moonUv,0.0).rgb * f.fogMoon.rgb * f.fogMoon.w;
+    return tr * bt709ToAcesCg(max(dome,float3(0.0)))
+         * (hg(dot(view,wi),f.fogOptions.z) * 6.2831853*(1.0-minCos));
 }
 
 float3 limitRadiance(float3 value, float limit) {
@@ -143,7 +164,11 @@ void main() {
     worldCameraRay(f, sampleCoord.xy * 2.0 - 1.0, origin, dir);
     float width = sliceDepth(f,(float(cell.z)+1.0)/float(dims.z),f.fogOptions.y)
                 - sliceDepth(f,float(cell.z)/float(dims.z),f.fogOptions.y);
-    float clearance = min(3.0,(first-z)/max(width,0.001));
+    // Reproject the receiver as well as the scattering point. A change of
+    // surface at an edge invalidates bright history from the other side.
+    float3 receiver = volumePosition(f,uvw.xy,first);
+    float receiverZ = mul(f.prevViewProj,float4(receiver-f.camOffset+f.camDelta,1.0)).w;
+    float guideScale = max(0.1,max(0.04*first,0.5*width));
     float3 direct = float3(0.0), bounce = float3(0.0);
     if (f.fogLighting.x > 0.0) {
         if (remixGrid(f)) direct = shadeVolumeChoice(f,pos,dir,sampleCoord,seed);
@@ -163,6 +188,10 @@ void main() {
             bounce += 0.5*limitRadiance(diffuseBounce(f,pos,dir,frac(xi+0.5),seed),f.fogFilter.w);
         } else bounce = limitRadiance(diffuseBounce(f,pos,dir,xi,seed),f.fogFilter.w);
     }
+    if ((f.flags & 1u) != 0u) {
+        // Sky is incident radiance, independent of the diffuse bounce gain.
+        bounce = f.fogLighting.y*bounce + limitRadiance(waterSky(f,pos,dir,idx),f.fogFilter.w);
+    }
     float age = 1.0;
     float4 clip = mul(f.prevViewProj,float4(center-f.camOffset+f.camDelta,1.0));
     if (f.fogLighting.w > 0.0 && f.fogFilter.z > 1.0 && clip.w > 0.0 && clip.w < f.fogOptions.y) {
@@ -181,7 +210,7 @@ void main() {
                 float3 k = lerp(1.0-fraction,fraction,float3(off));
                 ProbeSample tap = history[(at.z*dims.y+at.y)*dims.x+at.x];
                 if (tap.direct.w <= 0.0) continue;
-                float weight = k.x*k.y*k.z*(1.0-smoothstep(0.25,1.5,abs(tap.bounce.w-clearance)));
+                float weight = k.x*k.y*k.z*(1.0-smoothstep(0.25,1.5,abs(tap.bounce.w-receiverZ)/guideScale));
                 oldDirect += weight*tap.direct.rgb;
                 oldBounce += weight*tap.bounce.rgb;
                 oldAge += weight*tap.direct.w;
@@ -189,7 +218,7 @@ void main() {
             }
             if (support > 0.5) {
                 // Fast motion, disocclusion and dynamic water limit temporal lag.
-                float cap = min(f.fogFilter.z,!remixGrid(f) && (f.flags & 1u) != 0u ? 24.0 : f.fogFilter.z);
+                float cap = min(f.fogFilter.z,(f.flags & 1u) != 0u ? 24.0 : f.fogFilter.z);
                 cap = 1.0 + (cap-1.0)/(1.0+2.0*length(p-float3(cell)));
                 age = min(cap,1.0+oldAge);
                 float w = 1.0-1.0/age;
@@ -199,6 +228,6 @@ void main() {
         }
     }
     result.direct = float4(direct,age);
-    result.bounce = float4(bounce,clearance);
+    result.bounce = float4(bounce,first);
     dst[idx] = result;
 }

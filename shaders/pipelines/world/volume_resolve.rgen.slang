@@ -33,6 +33,24 @@ float4 resolveSegment(WorldPush f, uint4 columns, float4 weights, float depth,
     return float4(lerp(lo.rgb, hi.rgb, blend), exp(-lerp(lo.a, hi.a, part)));
 }
 
+float4 resolveThroughPane(WorldPush f, uint4 columns, float4 baseWeights, float4 ends, float depth,
+                          float nearDepth, float3 absorption, uint pane) {
+    float margin = max(0.05,0.04*depth);
+    float4 support = 1.0-smoothstep(margin,3.0*margin,abs(ends-depth));
+    float4 weights = baseWeights*support;
+    float sum = dot(weights,float4(1.0));
+    weights = lerp(baseWeights,weights/max(sum,0.0001),smoothstep(0.01,0.20,sum));
+    float4 full = resolveSegment(f,columns,weights,depth,nearDepth,absorption);
+    if (pane != 0u) {
+        float first = f16tof32(pane>>16u);
+        if (first < depth) {
+            float3 front = resolveSegment(f,columns,weights,first,nearDepth,absorption).rgb;
+            full.rgb = lerp(front,full.rgb,unpackPane(pane));
+        }
+    }
+    return full;
+}
+
 [shader("raygeneration")]
 void main() {
     WorldPush f = ConstPtr<WorldPush>(pc.worldPushAddr)[0];
@@ -49,6 +67,9 @@ void main() {
     ConstPtr<float> depths = ConstPtr<float>(fogDepthAddress(f));
     float4 z = float4(depths[s.y*size.x+s.x], depths[s.y*size.x+t.x],
                       depths[t.y*size.x+s.x], depths[t.y*size.x+t.x]);
+    ConstPtr<uint> panes = ConstPtr<uint>(paneAddress(f,size));
+    uint4 glass = uint4(panes[s.y*size.x+s.x], panes[s.y*size.x+t.x],
+                        panes[t.y*size.x+s.x], panes[t.y*size.x+t.x]);
     float4 coverage = tent(frac(q));
     float3 origin, dir;
     worldCameraRay(f, uv * 2.0 - 1.0, origin, dir);
@@ -59,23 +80,33 @@ void main() {
     }
     float nearest = min(min(z.x,z.y), min(z.z,z.w));
     float farthest = max(max(z.x,z.y), max(z.z,z.w));
+    // Prefer columns that reach the pixel's receiver. If every column
+    // terminates early, their prefixes still contain visible foreground fog.
+    float4 ends;
+    [unroll] for (uint i=0u;i<4u;++i) {
+        uint2 cell = uint2(columns[i]%grid.x,columns[i]/grid.x);
+        ends[i] = firstDepth(f,(float2(cell)+0.5)/float2(grid));
+    }
     float4 fog = float4(0.0);
-    if (farthest-nearest <= max(0.04, 0.01*nearest)) {
-        fog = resolveSegment(f, columns, weights, dot(z,coverage), nearDepth, absorption);
+    bool sameTint = all((glass & 65535u) == (glass.x & 65535u)) && (all(glass == 0u) || all(glass != 0u));
+    if (sameTint && farthest-nearest <= max(0.04, 0.01*nearest)) {
+        uint closest = (frac(q.x) >= 0.5 ? 1u : 0u) + (frac(q.y) >= 0.5 ? 2u : 0u);
+        fog = resolveThroughPane(f, columns, weights, ends, dot(z,coverage), nearDepth, absorption,glass[closest]);
     } else if (f.fogLighting.z > 0.0) {
         // Disocclusion at display resolution: a cutout-aware primary ray resolves
         // which surface covers this pixel. Bounds guarantee prefixes through farthest.
         float axialScale = max(0.0001, mul(f.curViewProj, float4(dir,0.0)).w);
         float limit = max(RAY_TMIN, (farthest-nearDepth)/axialScale);
-        Payload hit = makeRadiancePayload(PAYLOAD_DISTANCE_QUERY, 0u);
-        TraceRay(topLevelAS, RAY_FLAG_NONE, CULL_PRIMARY, SBT_RADIANCE, SBT_STRIDE_BUCKET,
-                 MISS_GUIDE, makeRay(origin, 0.0, dir, limit), hit);
+        float3 tint;
+        float firstPane;
+        Payload hit = traceVolumePath(CULL_PRIMARY,PAYLOAD_VOLUME_BOUNDARY,origin,dir,0.0,limit,tint,firstPane);
+        uint pane = firstPane < 0.0 ? 0u : packPane(nearDepth+firstPane*axialScale,tint);
         float depth = hit.hitT < 0.0 ? farthest : min(farthest, nearDepth+hit.hitT*axialScale);
-        fog = resolveSegment(f, columns, weights, depth, nearDepth, absorption);
+        fog = resolveThroughPane(f, columns, weights, ends, depth, nearDepth, absorption,pane);
     } else {
         // At a silhouette, mix the separately terminated rays by coverage.
         for (int j=0; j<4; ++j) {
-            if (coverage[j] > 0.0) fog += coverage[j] * resolveSegment(f, columns, weights, z[j], nearDepth, absorption);
+            if (coverage[j] > 0.0) fog += coverage[j] * resolveThroughPane(f, columns, weights, ends, z[j], nearDepth, absorption,glass[j]);
         }
     }
     float4 scene = fogTarget[int2(pixel)];

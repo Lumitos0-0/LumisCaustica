@@ -96,10 +96,11 @@ public Payload makeShadowPayload() {
     return shadowPayload;
 }
 
-public VisibilityResult visibility(float3 origin, float3 dir, float tmax) {
+public VisibilityResult traceVisibility(float3 origin, float3 dir, float tmax, bool volumeRay) {
     // Vulkan requires an identical payload structure for every stage reachable by this trace. The shadow
     // path uses only the albedo view as accumulated transmittance and hitT as the nearest-water crossing.
     Payload shadowPayload = makeShadowPayload();
+    if (volumeRay) shadowPayload.flags = PAYLOAD_VOLUME_SHADOW;
     // Shadow SBT records run any-hit only for cutout/translucent/water. Cutout alpha-tests; translucent
     // and water tint that transmittance and pass through. Solid blocks terminate traversal. There is no
     // closest shader worth executing. The lightweight guide miss clears the flags sentinel so this path
@@ -113,6 +114,35 @@ public VisibilityResult visibility(float3 origin, float3 dir, float tmax) {
             ? unpackAlbedo(shadowPayload) : float3(0.0, 0.0, 0.0);
     result.waterHitT = shadowPayload.hitT;
     return result;
+}
+
+public VisibilityResult visibility(float3 origin, float3 dir, float tmax) {
+    return traceVisibility(origin,dir,tmax,false);
+}
+
+public VisibilityResult volumeVisibility(float3 origin, float3 dir, float tmax) {
+    return traceVisibility(origin,dir,tmax,true);
+}
+
+// Keep distances in the original ray parameterization. Closest hits are
+// ordered, so a pane behind a solid surface can never colour the path.
+public Payload traceVolumePath(uint mask, uint query, float3 origin, float3 dir,
+                               float tmin, float limit, out float3 tint, out float firstPane) {
+    firstPane = -1.0;
+    tint = float3(1.0);
+    Payload hit = makeRadiancePayload(query,0u);
+    for (uint i=0u; i<9u; ++i) {
+        hit = makeRadiancePayload(query,packHalf2(float2(0.1,0.0)));
+        TraceRay(topLevelAS,RAY_FLAG_NONE,mask,SBT_RADIANCE,SBT_STRIDE_BUCKET,
+                 MISS_GUIDE,makeRay(origin,tmin,dir,limit),hit);
+        if (hit.hitT < 0.0 || (hit.flags & PAYLOAD_MATERIAL_MASK) != MATERIAL_DIELECTRIC) break;
+        if (i == 8u) break;
+        if (firstPane < 0.0) firstPane = hit.hitT;
+        tint *= saturate(unpackAlbedo(hit));
+        tmin = hit.hitT + INSET_TRANSMIT_BIAS;
+        if (tmin >= limit || !any(tint > 0.001)) break;
+    }
+    return hit;
 }
 
 // `valid` is false when the point projects behind the previous camera, where the perspective divide

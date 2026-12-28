@@ -192,7 +192,9 @@ public struct Payload {
     public uint   rayCone;     // packHalf2x16(width, spread)
 };
 
-public static const uint PAYLOAD_WATER_INTERFACE_QUERY = 256u;
+public static const uint PAYLOAD_VOLUME_BOUNDARY = 256u;
+public static const uint PAYLOAD_VOLUME_SHADOW = 1024u;
+public static const uint PAYLOAD_VOLUME_GUIDE = 2048u;
 public static const uint PAYLOAD_DISTANCE_QUERY = 512u;
 public static const uint PAYLOAD_SHOW_CELESTIAL = 4u;
 // Set by world.rchit on a terrain hit whose prim carries TERRAIN_PRIM_IN_LIGHT_BUFFER: this emitter is

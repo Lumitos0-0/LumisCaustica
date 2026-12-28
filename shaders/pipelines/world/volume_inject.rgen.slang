@@ -64,6 +64,10 @@ void main() {
     float3 dims = float3(f.fogGrid.xyz);
     float3 centerCoord = (float3(cell) + 0.5) / dims;
     float depth = sliceDepth(f,centerCoord.z, f.fogOptions.y);
+    if (firstDepth(f,centerCoord.xy) < depth) {
+        output[index] = uint2(0u);
+        return;
+    }
     float3 center = volumePosition(f, centerCoord.xy, depth);
     float3 oldSun, oldMoon;
     float shift;
@@ -81,6 +85,10 @@ void main() {
                     + t * float3(0.81917251, 0.67104361, 0.54970048));
     float3 coord = (float3(cell) + 0.5 + 0.5 * (u - 0.5)) / dims;
     float z = sliceDepth(f,coord.z, f.fogOptions.y);
+    if (firstDepth(f,coord.xy) < z) {
+        z = depth;
+        coord = centerCoord;
+    }
     float3 pos = volumePosition(f, coord.xy, z);
     float footprint = 0.0;
     if (waterMedium) {
@@ -99,7 +107,10 @@ void main() {
     }
     if (previous) {
         float delta = max(length(sun - oldSun), length(moon - oldMoon));
-        float weight = f.fogTemporal.x / (1.0 + min(shift, 4.0) + 0.75 * delta);
+        // Binary shadow samples are expected at a penumbra. Penalizing each
+        // disagreement destroys convergence even with a stationary camera.
+        float motion = smoothstep(0.05,2.0,shift);
+        float weight = f.fogTemporal.x / (1.0 + 0.35*motion + 0.45*motion*delta);
         sun = lerp(sun, oldSun, weight);
         moon = lerp(moon, oldMoon, weight);
     }
