@@ -208,6 +208,38 @@ float3 applyBreaking(float3 albedo709, uint rayCone, float3 rayOrigin, float3 ra
 
 [shader("closesthit")]
 void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) {
+    if (payload.flags == PAYLOAD_DISTANCE_QUERY) {
+        payload.hitT = RayTCurrent();
+        return;
+    }
+    bool terrainHit = (InstanceID() & (ENTITY_BIT | PARTICLE_BIT)) == 0u;
+    if ((payload.flags == PAYLOAD_VOLUME_BOUNDARY || payload.flags == PAYLOAD_VOLUME_GUIDE)
+            && terrainHit && GeometryIndex() == BUCKET_TRANSLUCENT) {
+        Section paneSection = ConstPtr<Section>(pc.tableAddr)[InstanceID()];
+        uint paneIndex = paneSection.triBase[BUCKET_TRANSLUCENT] + PrimitiveIndex();
+        TerrainPrim pane = ConstPtr<TerrainPrim>(paneSection.primAddr)[paneIndex];
+        MaterialHeader paneHeader = ConstPtr<MaterialHeader>(pc.materialTableAddr)[pane.materialId];
+        if (paneHeader.model == MATERIAL_DIELECTRIC) {
+            payload.flags = MATERIAL_DIELECTRIC;
+            payload.hitT = RayTCurrent();
+            packAlbedo(payload, fogPaneTransmission(paneHeader,pane.tint.rgb));
+            return;
+        }
+    }
+    if (payload.flags == PAYLOAD_VOLUME_BOUNDARY) {
+        payload.flags = MATERIAL_OPAQUE;
+        payload.hitT = RayTCurrent();
+        if (terrainHit && GeometryIndex() == BUCKET_WATER) {
+            Section section = ConstPtr<Section>(pc.tableAddr)[InstanceID()];
+            uint index = section.triBase[BUCKET_WATER] + PrimitiveIndex();
+            float3 outward = normalize(ConstPtr<TerrainPrim>(section.primAddr)[index].normal.xyz);
+            if (dot(outward, WorldRayDirection()) > 0.0) {
+                payload.flags = MATERIAL_WATER;
+                packNormal(payload, outward);
+            }
+        }
+        return;
+    }
     float2 attribs = attr.barycentrics;
     uint rayCone = payload.rayCone;
 

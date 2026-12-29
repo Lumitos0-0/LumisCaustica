@@ -176,3 +176,15 @@ public float3 sampleGGXVNDF(float3 n, float3 ve, float alpha, inout uint s) {
     float3 Ne = normalize(float3(a * Nh.x, a * Nh.y, max(0.0, Nh.z))); // microfacet normal, tangent space
     return normalize(Ne.x * t + Ne.y * b + Ne.z * n);                 // -> world space
 }
+
+// Sprite averages are encoded sRGB. Split optical thickness between the
+// two faces of a pane. A colourless, transparent sprite remains neutral.
+public float3 fogPaneTransmission(MaterialHeader header, float3 tint) {
+    float3 rgb = srgbToLinear(saturate(header.average.rgb)) * srgbToLinear(saturate(tint));
+    float peak = max(rgb.r,max(rgb.g,rgb.b));
+    float chroma = peak - min(rgb.r,min(rgb.g,rgb.b));
+    float dye = smoothstep(0.02,0.2,chroma) * smoothstep(0.0,0.15,header.average.a);
+    float thickness = lerp(saturate(header.average.a),1.0,dye);
+    float3 tr = exp(0.5 * thickness * log(max(rgb,float3(0.001))));
+    return bt709ToAcesCg(tr) * sqrt(saturate(header.params.w));
+}
