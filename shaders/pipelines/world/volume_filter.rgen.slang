@@ -29,6 +29,22 @@ int reachable(WorldPush f, float3 pos, int3 cell, int3 stepDir, int3 dims, int r
     return length(next-pos) < hit.hitT ? 1 : 0;
 }
 
+// A single newly exposed probe can dominate the entire Gaussian footprint.
+// Limit its excess over the combined neighbours, independently per light
+// channel. Keep RGB ratios, narrow kernels and converged peaks intact.
+float3 softenPeak(float3 sum, float4 peak, float support) {
+    float energy = dot(peak.rgb,float3(1.0));
+    float rest = max(0.0,dot(sum,float3(1.0))-energy);
+    float excess = saturate((energy-rest)/max(energy,1e-8));
+    float uncertain = 1.0-smoothstep(1.0,16.0,peak.w);
+    return sum-peak.rgb*(0.85*excess*uncertain*smoothstep(4.0,12.0,support));
+}
+
+void accumulateProbe(inout float3 sum, inout float4 peak, float3 value, float age) {
+    sum += value;
+    if (dot(value,float3(1.0)) > dot(peak.rgb,float3(1.0))) peak = float4(value,age);
+}
+
 // Filter accumulated radiance in the participating medium, before integration.
 // Each output has a single writer. Only the raw banks feed temporal history.
 [shader("raygeneration")]
@@ -52,6 +68,8 @@ void main() {
     float3 direct = center.direct.rgb, bounce = center.bounce.rgb;
     float2 total = float2(1.0);
     if (any(sigma > 0.0)) {
+        float4 directPeak = float4(direct,center.direct.w);
+        float4 bouncePeak = float4(bounce,center.direct.w);
         float2 k[3];
         k[0] = float2(1.0);
         k[1] = exp(-0.5/max(sigma*sigma,float2(0.0001)));
@@ -82,12 +100,14 @@ void main() {
                     float discontinuity = abs(tap.bounce.w-center.bounce.w);
                     float guide = 1.0-nearSurface*smoothstep(tolerance,2.0*tolerance,discontinuity);
                     float2 weight = guide*k[abs(x)]*k[abs(y)]*k[abs(z)];
-                    direct += weight.x*tap.direct.rgb;
-                    bounce += weight.y*tap.bounce.rgb;
+                    accumulateProbe(direct,directPeak,weight.x*tap.direct.rgb,tap.direct.w);
+                    accumulateProbe(bounce,bouncePeak,weight.y*tap.bounce.rgb,tap.direct.w);
                     total += weight;
                 }
             }
         }
+        direct = softenPeak(direct,directPeak,total.x);
+        bounce = softenPeak(bounce,bouncePeak,total.y);
     }
     float gain = water ? 1.0 : f.fogLighting.y;
     dst[idx] = float4(f.fogLighting.x*direct/total.x + gain*bounce/total.y,1.0);

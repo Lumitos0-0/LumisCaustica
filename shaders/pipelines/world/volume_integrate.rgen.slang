@@ -110,7 +110,7 @@ void main() {
     uint lastProbe = pd.z;
     float4 probeLo = float4(0.0), probeHi = float4(0.0);
     ConstPtr<float4> probes = ConstPtr<float4>(filteredAddress(f));
-    float columnDepth = firstDepth(f,uv);
+    float columnDepth = ConstPtr<float>(fineDepthAddress(f))[col];
     float3 origin, dir;
     worldCameraRay(f, uv * 2.0 - 1.0, origin, dir);
     float nearDepth = mul(f.curViewProj, float4(origin - f.camOffset, 1.0)).w;

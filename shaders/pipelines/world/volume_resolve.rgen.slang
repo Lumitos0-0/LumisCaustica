@@ -82,11 +82,8 @@ void main() {
     float farthest = max(max(z.x,z.y), max(z.z,z.w));
     // Prefer columns that reach the pixel's receiver. If every column
     // terminates early, their prefixes still contain visible foreground fog.
-    float4 ends;
-    [unroll] for (uint i=0u;i<4u;++i) {
-        uint2 cell = uint2(columns[i]%grid.x,columns[i]/grid.x);
-        ends[i] = firstDepth(f,(float2(cell)+0.5)/float2(grid));
-    }
+    ConstPtr<float> fine = ConstPtr<float>(fineDepthAddress(f));
+    float4 ends = float4(fine[columns.x],fine[columns.y],fine[columns.z],fine[columns.w]);
     float4 fog = float4(0.0);
     bool sameTint = all((glass & 65535u) == (glass.x & 65535u)) && (all(glass == 0u) || all(glass != 0u));
     if (sameTint && farthest-nearest <= max(0.04, 0.01*nearest)) {

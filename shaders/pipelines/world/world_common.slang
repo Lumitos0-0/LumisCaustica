@@ -94,7 +94,7 @@ public struct WorldPush {
     public float4   fogTemporal;      // history weight, wave focus, altitude offset, allow interleaved lighting
     public float4   fogSun;           // linear BT.709 tint, independent radiance multiplier
     public float4   fogMoon;
-    public float4   fogLighting;      // block gain, diffuse bounce gain, edge refinement, probe-history validity
+    public float4   fogLighting;      // block gain, diffuse bounce gain, edge refinement, history (0 none, 1 radiance, 2 radiance + IDs)
     public float4   fogFilter;        // direct sigma, indirect sigma, max history frames, scene luminance cap
 };
 

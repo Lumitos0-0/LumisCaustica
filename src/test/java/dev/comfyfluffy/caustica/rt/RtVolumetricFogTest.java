@@ -26,7 +26,8 @@ final class RtVolumetricFogTest {
             long probeCells = (long) Math.ceilDiv(hd.columns(), spacing) * Math.ceilDiv(hd.rows(), spacing)
                     * Math.ceilDiv(hd.slices(), spacing);
             long lastDepthEnd = 16L * cells + 16L * fineColumns * (hd.slices() / 2)
-                    + (32L * 2 + 16L) * probeCells + 4L * hd.columns() * hd.rows() + 8L * 1920 * 1080;
+                    + (32L * 2 + 16L) * probeCells + 24L * hd.columns() * hd.rows()
+                    + 4L * Math.ceilDiv(hd.columns(), spacing) * Math.ceilDiv(hd.rows(), spacing) + 8L * 1920 * 1080;
             assertEquals(lastDepthEnd, hd.bytes(1920, 1080));
         }
     }
@@ -35,9 +36,9 @@ final class RtVolumetricFogTest {
     void oddProbeExtentsRoundUpAndTinyTargetsKeepBothBanks() {
         // 3x5 angular cells, 40 slices, 6x10 integration rays and 1x2x10 probes.
         var odd = new RtVolumetricFog.Grid(3, 5, 40);
-        assertEquals(16L * 600 + 16L * 60 * 20 + 80L * 20 + 4L * 15 + 8L * 77, odd.bytes(7, 11));
+        assertEquals(16L * 600 + 16L * 60 * 20 + 80L * 20 + 24L * 15 + 4L * 2 + 8L * 77, odd.bytes(7, 11));
         var tiny = RtVolumetricFog.Grid.fit(1, 1, 0);
-        assertEquals(16L * 40 + 16L * 4 * 20 + 80L * 10 + 12, tiny.bytes(1, 1));
+        assertEquals(16L * 40 + 16L * 4 * 20 + 80L * 10 + 24L + 4L + 8L, tiny.bytes(1, 1));
     }
 
     @Test
@@ -47,9 +48,22 @@ final class RtVolumetricFogTest {
         long columns = 240L * 135;
         long probesPerLayer = 60L * 34;
         assertEquals(48L * columns * 64 + 80L * probesPerLayer * 64
-                + 32L * probesPerLayer * 128 + 4L * columns + 8L * 1920 * 1080, g.bytes(1920, 1080));
+                + 32L * probesPerLayer * 128 + 24L * columns + 4L * probesPerLayer + 8L * 1920 * 1080, g.bytes(1920, 1080));
         assertEquals(g, RtVolumetricFog.Grid.fit(3840, 2160, 3));
         assertEquals(new RtVolumetricFog.Grid(1, 1, 64), RtVolumetricFog.Grid.fit(1, 1, 3));
+    }
+
+    @Test
+    void lightListChangesKeepRadianceButDropAllEmitterIds() {
+        assertEquals(2, RtVolumetricFog.historyMode(true, true, true));
+        assertEquals(1, RtVolumetricFog.historyMode(true, true, false));
+        assertEquals(0, RtVolumetricFog.historyMode(false, true, true));
+        assertEquals(0, RtVolumetricFog.historyMode(true, false, false));
+        assertEquals(0, RtVolumetricFog.historyMode(true, false, true));
+        assertEquals(254, RtVolumetricFog.historyLimit(254, 0, 0));
+        assertEquals(16, RtVolumetricFog.historyLimit(254, 0, 48));
+        assertEquals(8, RtVolumetricFog.historyLimit(254, 1, 48));
+        assertEquals(1, RtVolumetricFog.historyLimit(1, 0, 48));
     }
 
     @Test

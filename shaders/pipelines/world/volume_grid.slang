@@ -42,7 +42,15 @@ public uint64_t reservoirAddress(WorldPush f, uint bank) {
         + uint64_t(bank*dims.x*dims.y*dims.z)*16u;
 }
 public uint64_t boundsAddress(WorldPush f) { return reservoirAddress(f,remixGrid(f) ? 2u : 0u); }
-public uint64_t fogDepthAddress(WorldPush f) { return boundsAddress(f) + uint64_t(columnCount(f)) * 4u; }
+// Fixed camera rays for visibility, integration and probe columns. The primary
+// image remains jittered for DLSS and is used separately for pixel coverage.
+public uint64_t coarseDepthAddress(WorldPush f) { return boundsAddress(f) + uint64_t(columnCount(f))*4u; }
+public uint64_t fineDepthAddress(WorldPush f) { return coarseDepthAddress(f) + uint64_t(columnCount(f))*4u; }
+public uint64_t probeDepthAddress(WorldPush f) { return fineDepthAddress(f) + uint64_t(columnCount(f))*16u; }
+public uint64_t fogDepthAddress(WorldPush f) {
+    uint2 dims = probeGrid(f).xy;
+    return probeDepthAddress(f) + uint64_t(dims.x*dims.y)*4u;
+}
 
 // One optional glass layer per render pixel. RGB565 stores the accumulated
 // straight-through filter. The high half stores axial depth at the first pane.
@@ -57,9 +65,8 @@ public float3 unpackPane(uint pane) {
     return float3(pane&31u,(pane>>5u)&63u,(pane>>11u)&31u) / float3(31,63,31);
 }
 
-// Bounds are conservative dispatch limits. This is the actual primary
-// depth on the ray through an unjittered grid point.
-public float firstDepth(WorldPush f, float2 uv) {
+// Only stochastic sub-cell samples may use a nearest primary depth.
+public float sampledDepth(WorldPush f, float2 uv) {
     uint2 size;
     outImage.GetDimensions(size.x,size.y);
     int2 pixel = clamp(int2(floor(uv*float2(size)-f.jitter)), int2(0), int2(size)-1);

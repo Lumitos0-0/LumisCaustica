@@ -23,10 +23,8 @@ void main() {
     }
     float3 uvw = (float3(cell)+0.5)/float3(dims);
     float z = sliceDepth(f,uvw.z,f.fogOptions.y);
-    uint2 size;
-    outImage.GetDimensions(size.x,size.y);
-    int2 pixel = clamp(int2(floor(uvw.xy*float2(size)-f.jitter)),int2(0),int2(size)-1);
-    if (z > ConstPtr<float>(fogDepthAddress(f))[uint(pixel.y)*size.x+uint(pixel.x)]) {
+    // Reservoirs and radiance probes have the same angular grid in Remix.
+    if (z > ConstPtr<float>(probeDepthAddress(f))[cell.y*dims.x+cell.x]) {
         dst[idx] = fresh;
         return;
     }
@@ -59,7 +57,7 @@ void main() {
     fresh.groups = 1u;
     normalizeChoice(fresh,sum/32.0,target);
     float4 clip = mul(f.prevViewProj,float4(pos-f.camOffset+f.camDelta,1.0));
-    if (f.fogLighting.w > 0.0 && clip.w > 0.0 && clip.w < f.fogOptions.y) {
+    if (f.fogLighting.w >= 2.0 && clip.w > 0.0 && clip.w < f.fogOptions.y) {
         float3 uv = float3(0.5+0.5*clip.xy/clip.w,sliceIndex(f,clip.w,f.fogOptions.y,int(dims.z))/float(dims.z));
         if (all(uv >= 0.0) && all(uv < 1.0)) {
             uint3 at = uint3(uv*float3(dims));

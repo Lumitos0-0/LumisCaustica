@@ -38,11 +38,14 @@ final class RtVolumetricFog {
         long bytes(int width, int height) {
             long columns2d = (long) columns * rows;
             int spacing = probeSpacing(slices);
-            long probes = (long) Math.ceilDiv(columns, spacing) * Math.ceilDiv(rows, spacing) * probeSlices(slices);
+            long probeColumns = (long) Math.ceilDiv(columns, spacing) * Math.ceilDiv(rows, spacing);
+            long probes = probeColumns * probeSlices(slices);
+            // Dispatch bound, coarse depth, four fine depths, and one depth per probe column.
+            long guides = 4L * (6L * columns2d + probeColumns);
             long visibility = 16L * columns2d * slices;
             long prefixes = 16L * (4 * columns2d) * (slices / 2);
             long reservoirs = slices == 64 ? 32L * Math.ceilDiv(columns, 4) * Math.ceilDiv(rows, 4) * 128 : 0L;
-            return visibility + prefixes + reservoirs + 80L * probes + 4L * columns2d + 8L * width * height;
+            return visibility + prefixes + reservoirs + 80L * probes + guides + 8L * width * height;
         }
     }
 
@@ -56,6 +59,19 @@ final class RtVolumetricFog {
     private record ProbeHistory(long emitters, Float4 sun, Float4 moon, float blockGain, float bounceGain,
                                 float phase, float density, float luminanceCap) {}
     private int settlingFrames;
+    private int lightRefreshFrames;
+
+    // Radiance contains no light indices. Reservoir IDs are valid only in
+    // the generation that issued them. The numeric code is shared with Slang.
+    static int historyMode(boolean compatible, boolean sameSettings, boolean sameEmitters) {
+        if (!compatible || !sameSettings) return 0;
+        return sameEmitters ? 2 : 1;
+    }
+
+    static int historyLimit(int requested, int settling, int refresh) {
+        if (settling > 0) return Math.min(8, requested);
+        return refresh > 0 ? Math.min(16, requested) : requested;
+    }
 
     private static final class Tint {
         private String hex;
@@ -150,10 +166,17 @@ final class RtVolumetricFog {
         boolean settling = remix && !submerged && probeHistory != null && (Math.abs(probeHistory.phase()-phase) > 0.0001f
                 || Math.abs(probeHistory.density()-density) > 0.000001f || !next.equals(history));
         settlingFrames = settling ? 8 : Math.max(0, settlingFrames - 1);
-        boolean reuseProbes = compatible && (probes.equals(probeHistory) || (remix && probeHistory != null
-                && probes.emitters() == probeHistory.emitters() && probes.sun().equals(probeHistory.sun())
+        boolean sameSettings = probeHistory != null && probes.sun().equals(probeHistory.sun())
                 && probes.moon().equals(probeHistory.moon()) && probes.blockGain() == probeHistory.blockGain()
-                && probes.bounceGain() == probeHistory.bounceGain() && probes.luminanceCap() == probeHistory.luminanceCap()));
+                && probes.bounceGain() == probeHistory.bounceGain() && probes.luminanceCap() == probeHistory.luminanceCap()
+                && (remix || (probes.phase() == probeHistory.phase() && probes.density() == probeHistory.density()));
+        int mode = historyMode(compatible, sameSettings,
+                probeHistory != null && probes.emitters() == probeHistory.emitters());
+        // Fade light edits while the new list settles. After 48 frames at
+        // 1/16 update weight, less than 5% of the previous signal remains.
+        if (mode == 0 || blockGain <= 0f) lightRefreshFrames = 0;
+        else if (mode == 1) lightRefreshFrames = 48;
+        else lightRefreshFrames = Math.max(0, lightRefreshFrames - 1);
         probeHistory = probes;
         history = next;
         previousSky = celestial;
@@ -164,9 +187,9 @@ final class RtVolumetricFog {
                         submerged || remix ? 0f : Fog.HEIGHT_FALLOFF.value()),
                 new Int4(grid.columns, grid.rows, grid.slices, (int) (serial & 1)),
                 new Float4(reuse, focus, altitudeOffset, elapsed < 0.05f ? 1f : 0f), sun, moon,
-                new Float4(blockGain, bounceGain, Fog.EDGE_REFINEMENT.value(), reuseProbes ? 1f : 0f),
+                new Float4(blockGain, bounceGain, Fog.EDGE_REFINEMENT.value(), mode),
                 new Float4(Fog.BLOCK_SIGMA.value(), Fog.GI_SIGMA.value(),
-                        settlingFrames > 0 ? Math.min(8, Fog.PROBE_FRAMES.value()) : Fog.PROBE_FRAMES.value(),
+                        historyLimit(Fog.PROBE_FRAMES.value(), settlingFrames, lightRefreshFrames),
                         Fog.FIREFLY.value()));
     }
 
@@ -176,6 +199,7 @@ final class RtVolumetricFog {
 
     void invalidate() {
         settlingFrames = 0;
+        lightRefreshFrames = 0;
         history = null;
         probeHistory = null;
         submittedSerial = Long.MIN_VALUE;

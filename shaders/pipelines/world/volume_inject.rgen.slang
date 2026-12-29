@@ -64,7 +64,7 @@ void main() {
     float3 dims = float3(f.fogGrid.xyz);
     float3 centerCoord = (float3(cell) + 0.5) / dims;
     float depth = sliceDepth(f,centerCoord.z, f.fogOptions.y);
-    if (firstDepth(f,centerCoord.xy) < depth) {
+    if (ConstPtr<float>(coarseDepthAddress(f))[col] < depth) {
         output[index] = uint2(0u);
         return;
     }
@@ -85,7 +85,7 @@ void main() {
                     + t * float3(0.81917251, 0.67104361, 0.54970048));
     float3 coord = (float3(cell) + 0.5 + 0.5 * (u - 0.5)) / dims;
     float z = sliceDepth(f,coord.z, f.fogOptions.y);
-    if (firstDepth(f,coord.xy) < z) {
+    if (sampledDepth(f,coord.xy) < z) {
         z = depth;
         coord = centerCoord;
     }

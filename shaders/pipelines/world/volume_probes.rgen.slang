@@ -150,12 +150,12 @@ void main() {
     ProbeSample result;
     result.direct = float4(0.0);
     result.bounce = float4(0.0);
-    float first = firstDepth(f,uvw.xy);
+    float first = ConstPtr<float>(probeDepthAddress(f))[cell.y*dims.x+cell.x];
     if (first < z) {
         dst[idx] = result;
         return;
     }
-    if (firstDepth(f,sampleCoord.xy) < sampleDepth) {
+    if (sampledDepth(f,sampleCoord.xy) < sampleDepth) {
         sampleCoord = uvw;
         sampleDepth = z;
     }
